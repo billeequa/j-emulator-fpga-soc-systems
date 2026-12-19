@@ -1,25 +1,26 @@
-# Implementation status — v0.3
+# Implementation status — v0.4
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
 | Area | Implemented | Next |
 |---|---|---|
-| Projects | Folder persistence, native sources, clone, JSON wiring, nested subsystem definitions | Parameters, visual subsystem authoring, migrations |
-| Digital execution | Native C kernel, independent clocks, typed signals, staged edges, reset/enable blocks | Boot/reset sequences, more IP, faster scheduler |
-| Memory | Synchronous RAM, FIFO with full/empty/level, capacity accounting | Dual-clock FIFO, additional RAM modes, streaming interfaces |
-| CPU / bus | Host C task ABI, timed 32-bit MMIO, permissions, one sampled interrupt per task | Multiple interrupt lines, field ownership, byte enables, eventually ARM execution |
-| HDL | Small native Verilog subset, combinational and clocked | Expression AST, arbitrary ports, larger synthesizable subset |
-| FPGA targets | Per-device synthetic logic, register, DSP, RAM-bit limits | Actual device manifests, I/O budgets and latency models |
-| Environment | Real scalars, C/Python models, ideal converters, Euler integrator | Vector state, additional ODE solvers and delays |
-| Instrumentation | Event traces, CSV, bounded trigger capture, uniform sampling, FFT, register inspector | Multi-trigger logic, GUI instruments, scenario replay |
-| Interface | CLI/Python APIs, local browser graph editor, source editor, subsystem pins | Full GUI workflow parity and testing |
+| Projects | Folder persistence, native files, JSON wiring, nested subsystems, grouping and component-diagram editing | Parameterized reusable definitions, migrations |
+| Digital execution | Independent clocks, staged edges, typed bit vectors, bus taps and packed input ranges, reset sequencing | More timing fidelity and efficient queues |
+| Standard IP | RAM/FIFO/ROM, mux, comparators, extension, concat, accumulator, MAC, FIR, NCO phase accumulator, PWM, synchronizer, shift/edge blocks | Dual-clock FIFO, streaming/DMA, additional DSP cores |
+| CPU / bus | Native C task ABI, timed 32-bit MMIO, permissions, sampled interrupt and reset | Field ownership, byte enables, multiple IRQs, eventually ARM execution |
+| HDL | Validated unsigned expression AST, named mixed-width inputs and one named output, rising-edge assignments | Multiple outputs, parameters, internal nets, module instantiation, signed/four-state logic |
+| Targets | Pinned project-local resource manifests; logic/register/DSP/RAM/pin/clock limits | Manufacturer-specific verified profiles, detailed pin/clock constraints |
+| Environment | Real scalars, callbacks, converters, Euler, exact held-input linear solver, scalar RK4, coupled linear state-space RK4 | General nonlinear vector dynamics, delay and adaptive integrators |
+| Instrumentation | Event traces, CSV, trigger, uniform sampling, FFT, register inspector | Replay, richer GUI instruments |
+| Clients | CLI/Python APIs, local browser graph and component editor | Manual GUI testing and additional parity |
 
-## Design boundaries
+## Engineering boundaries
 
-- JSON is the source of connectivity, not executable code. Native source files stay separate.
-- All components share integer-picosecond virtual time. Clocked outputs commit together; due bus writes precede coincident sampling.
-- Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not device fit or timing guarantees.
-- No vendor-specific runtime, third-party packages, external emulator, or mandatory GUI.
-- Executable source requires explicit trust. Keep extensions small and tested.
+- Lightweight, well built, concise: add each feature in its appropriate layer. Preserve working architecture.
+- JSON is connectivity and configuration, not executable code. Native source files remain separate.
+- Common virtual time, integer picoseconds; coincident rising edges sample old register outputs and commit together.
+- Unsupported HDL and incompatible ports fail explicitly. Estimates are not placement, routing or timing results.
+- No vendor-specific runtime, extra package dependencies, external emulator or mandatory GUI.
+- Imported executable source requires explicit trust.
 
-Verification: automated regression suite covers timing, typing, adapters, MMIO, hierarchy, storage, interrupt and instrumentation behavior. Browser service and JavaScript syntax are tested; visual browser interaction still needs manual verification.
+Verification: 38 automated tests cover legacy timing, types, callbacks, buses, storage, hierarchy and the new features. Browser service and JavaScript syntax are tested; visual interaction still needs manual verification.

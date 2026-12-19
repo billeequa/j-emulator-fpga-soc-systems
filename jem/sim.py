@@ -15,11 +15,12 @@ from .mmio import BusRuntime, Request, OPS, validate_buses, address
 
 U=ct.c_uint64
 CB=ct.CFUNCTYPE(U,U,U,U,U,U)
-TASK_CB=ct.CFUNCTYPE(U,U,U,U,U,U,U)
+TASK_CB=ct.CFUNCTYPE(U,U,U,U,U,U,U,U)
+EXPR_CB=ct.CFUNCTYPE(U,ct.POINTER(U))
 REAL_CB=ct.CFUNCTYPE(ct.c_double,ct.c_double,ct.c_double,U,ct.c_double,ct.c_double)
 class Node(ct.Structure):
-    _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),("c",ct.c_int),("d",ct.c_int),
-              ("mask",U),("init",U),("param",U),("period",U),("first",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB)]
+    _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),("c",ct.c_int),("d",ct.c_int),("input_width",ct.c_int),("frac_bits",ct.c_int),
+              ("mask",U),("init",U),("param",U),("period",U),("first",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB),("expr_fn",EXPR_CB),("table",ct.POINTER(U)),("coefficient",ct.c_double)]
 def bits(v): return struct.unpack("=Q",struct.pack("=d",v))[0]
 def real(v): return struct.unpack("=d",struct.pack("=Q",v))[0]
 
@@ -68,20 +69,29 @@ class Simulation:
                 ("jem_prepare",[ct.c_void_p,U],ct.c_int),("jem_mmio_write",[ct.c_void_p,ct.c_size_t,U],ct.c_int)]:
                 f=getattr(self.lib,name); f.argtypes=args; f.restype=out
             arr=(Node*len(self.nodes))()
+            expr_lib=None
+            if any(n["lowered"] in ("_expression","_pack") for n in self.nodes):
+                from .hdl import native_source
+                source=build/"expressions.c";source.write_text(native_source(self.nodes))
+                expr_lib=compile_lib(source,build);self.keep.append(expr_lib)
             for i,n in enumerate(self.nodes):
                 k=n["kind"]; lowered=n["lowered"]; p=n["inputs"]
                 initial=bits(n["initial"]) if n["type"]=="real" else n["initial"]
                 param=n.get("param",0)
-                if k in ("gain","adc","dac") or (k in PLUGINS and n["type"]=="real"): param=bits(param)
-                fn=CB(); real_fn=REAL_CB(); task_fn=TASK_CB()
+                if k in ("gain","adc","dac","linear_state") or (k in PLUGINS and n["type"]=="real"): param=bits(param)
+                fn=CB(); real_fn=REAL_CB(); task_fn=TASK_CB(); expr_fn=EXPR_CB(); table=ct.POINTER(U)()
+                if lowered in ("_expression","_pack"):
+                    expr_fn=EXPR_CB((f"expr_{i}",expr_lib));self.keep.append(expr_fn)
+                if "table" in n:
+                    table=(U*len(n["table"]))(*n["table"]);self.keep.append(table)
                 if k in PLUGINS:
                     cb=self._task(n,build) if k=="processor_mmio" else self._callback(n,build)
                     self.keep.append(cb)
                     if k=="processor_mmio":task_fn=cb
                     elif n["type"]=="real": real_fn=cb
                     else: fn=cb
-                arr[i]=Node(KERNEL_IDS[lowered],p.get("a",-1),p.get("b",-1),p.get("clk",-1),p.get("irq",p.get("c",-1)),p.get("d",-1),
-                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),fn,real_fn,task_fn)
+                arr[i]=Node(KERNEL_IDS[lowered],p.get("a",-1),p.get("b",-1),p.get(n.get("clock_port"),-1),p.get("irq",p.get("c",-1)),p.get("reset",p.get("d",-1)),n.get("input_width",0),n.get("frac_bits",0),
+                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),fn,real_fn,task_fn,expr_fn,table,n.get("coefficient",0))
             order=(ct.c_size_t*len(self.order))(*self.order)
             self.handle=self.lib.jem_create(arr,len(arr),order,len(order))
             if not self.handle: raise MemoryError("Native kernel allocation failed")
@@ -95,9 +105,12 @@ class Simulation:
         try: f=lib.jem_task
         except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
         f.argtypes=[ct.POINTER(TaskInput),ct.POINTER(TaskOutput)]; f.restype=None
-        task={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False,"irq_pending":False,"irq_level":False}
+        initial={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False,"irq_pending":False,"irq_level":False}
+        task=dict(initial)
         self.tasks[n["id"]]=task
-        def invoke(a,b,irq,t,old,param):
+        def invoke(a,b,irq,reset,t,old,param):
+            if reset:
+                self.bus.cancel(n["id"]);task.update(initial);return n["initial"]
             if irq and not task["irq_level"]:task["irq_pending"]=True
             task["irq_level"]=bool(irq)
             if task["halted"] or task["pending"] or (t<task["wake"] and not task["irq_pending"]): return old
@@ -157,8 +170,14 @@ class Simulation:
     @property
     def time_ps(self): return self.lib.jem_time(self.handle)
     def peek(self,id):
-        i=self._id(id); v=self.lib.jem_value(self.handle,i)
-        return real(v) if self.nodes[i]["type"]=="real" else v
+        from .signals import split
+        base,selection=split(id)
+        i=self._id(base); v=self.lib.jem_value(self.handle,i);n=self.nodes[i]
+        if selection:
+            hi,lo=selection
+            if n["type"]!="uint" or hi>=n["width"]:raise ValidationError(f"Invalid bit selection {id}")
+            return (v>>lo)&((1<<(hi-lo+1))-1)
+        return real(v) if n["type"]=="real" else v
     def state(self):
         return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in (*self.ids,*self.aliases)},
                 "tasks":{k:dict(v) for k,v in self.tasks.items()}}
@@ -214,7 +233,7 @@ class Simulation:
         end=self.time_ps+ticks(duration)
         if end>MAX_TIME: raise ValidationError("Time overflow")
         probes=[*self.ids,*self.aliases] if probes is None else probes
-        for p in probes: self._id(p)
+        for p in probes: self.peek(p)
         def row(): return {"time_ps":self.time_ps,**{p:self.peek(p) for p in probes}}
         trace=[row()]
         events=0

@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.3.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.4.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -28,7 +28,7 @@ demo/
   src/fpga/              # .v
   src/environment/       # .py, .c
   components/            # reusable subsystem JSON
-  targets/               # target definitions (reserved)
+  targets/               # versioned device/resource manifests
   experiments/           # experiment scripts
   layouts/               # additional views (reserved)
   runs/                  # output (not authored source)
@@ -54,16 +54,24 @@ python3 -m jem check working-copy
 | `examples/dynamics` | Python recurrence |
 | `examples/mmio` | Timed C register writes and readback |
 | `examples/storage` | Reusable FIFO subsystem and synchronous RAM |
+| `examples/extended` | Named HDL ports, bus taps, FIR, boot reset, custom target, state space |
 
 ```sh
 python3 -m jem run examples/mmio --duration 150ns --trust --transactions
 python3 -m jem run examples/storage --duration 50ns --probe buffer.level
 python3 -m jem capture examples/storage buffer.full --probe memory --pre 4 --post 4
 python3 -m jem spectrum examples/digital clk --period 1ns --count 1024
+python3 -m jem run examples/extended --duration 100ns --probe filtered
 python3 -m unittest discover -s tests -v
 ```
 
 **Trust:** only execute reviewed C/Python files. Source imports execute on the host without a sandbox; they require explicit `--trust` or `build(trust=True)`. Validation alone does not execute imported code.
+
+## Engineering principles
+
+Keep the platform lightweight, well built and concise. Build every part where it belongs: deterministic high-rate execution in C, parsing and project semantics in Python, and presentation in the browser. CLI and browser share project operations; native model sources remain independent files. Prefer small focused modules, explicit interfaces, tests, and no unnecessary dependencies. Extend the existing architecture incrementally rather than rewriting working code solely for structure.
+
+Bit vectors use familiar HDL-style declarations and Quartus-style taps: e.g. `width="[15..0]"` and `word.out[15..8]`. See [API notes](docs/API.md) for exact widths, IP block parameters, startup, target manifests and numerical solvers.
 
 ## Scope
 

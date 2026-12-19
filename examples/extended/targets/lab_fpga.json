@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "Generic lab FPGA",
+  "device_info": {
+    "family": "Generic",
+    "note": "Illustrative limits, not a manufacturer part"
+  },
+  "ram_block_bits": 10240,
+  "resources": {
+    "logic": 25000,
+    "registers": 25000,
+    "dsp": 64,
+    "ram_bits": 524288,
+    "ram_blocks": 52,
+    "io_pins": 80,
+    "clock_domains": 4
+  }
+}

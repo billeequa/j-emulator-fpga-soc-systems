@@ -1,7 +1,7 @@
 # J-Emulator system specification
 
-**Draft 0.1 · Design stage**  
-This document defines the first usable release and its acceptance tests. Names, file formats and commands below are proposed interfaces. No implementation is implied.
+**Draft 0.2 · Living specification**  
+This document defines the first usable release and its acceptance tests. Names, file formats and commands below are design interfaces. See [IMPLEMENTATION.md](IMPLEMENTATION.md) for the currently implemented subset.
 
 ## 1. Purpose and release boundary
 
@@ -24,6 +24,8 @@ R1 excludes vendor tools, physical synthesis, bitstreams, placement, routing, ti
 ## 2. Standalone architecture
 
 The baseline installation requires a C11 compiler and CPython 3.11+ with its standard library. A browser is needed only for interactive graphical use. Ship the UI as local HTML, CSS and JavaScript. No required package downloads, JavaScript build chain, vendor SDK, separate HDL simulator, remote service or network access beyond loopback. User models may declare optional dependencies. The bundled projects must run without them.
+
+**Engineering principle: lightweight, well built, and concise.** Build every part where it ought to go. Put deterministic execution, fixed-width operations and high-rate numerical work in the native kernel; put project semantics, validation, parsing and orchestration in the shared Python layer; put interaction and presentation in the browser. Keep the CLI thin, the native C/Python/HDL sources separate from JSON topology, and interfaces explicit. Prefer compact, focused, testable modules and readable status documentation over duplicative abstractions, oversized files or unnecessary dependencies. Add features incrementally to the working architecture; this principle is not a mandate to rewrite existing working parts solely for organizational purity.
 
 | Part | Responsibility |
 |---|---|
@@ -145,6 +147,8 @@ The R1 Verilog-2001 subset is deliberately small.
 - Continuous assignments, arithmetic, comparisons, bitwise logic, shifts and conditional expressions.
 - Fully assigned combinational `always @*` blocks with blocking assignments, `if` and `case`.
 - Single-clock edge-triggered blocks with nonblocking assignments and synchronous reset. Supply RAM, asynchronous-reset primitives and dual-clock FIFOs as built-ins first.
+
+Signals shall support explicit bit widths and zero-based descending bus declarations, including HDL-style `[15:0]` and schematic-style `[15..0]`. Wiring shall permit source bit/part selection and disjoint destination ranges, reject overlap or incomplete required vectors, and require explicit extension or truncation rather than ambiguous implicit width conversion. Preserve exact digital values in the CLI, Python and graphical interfaces. Display inferred port widths and expose source-defined port names.
 
 Use two-state digital values initially. Require defined initial state or an explicit initialization policy. Reject unsupported X/Z values, implicit nets, inferred latches, user delays, multiple procedural drivers, ambiguous widths and unsupported syntax. For accepted expressions follow Verilog sizing and signedness. Reject unsupported cases instead of quietly changing their meaning. Define bit truncation and shifts independently of host C overflow. Verify the accepted subset with documented input/output vectors.
 

@@ -70,6 +70,8 @@ class BusRuntime:
         request.ready_ps=ready
         q.append(request)
         return ready
+    def cancel(self,issuer):
+        for name,q in self.queue.items():self.queue[name]=deque(r for r in q if r.issuer!=issuer)
     def next_time(self):
         return min((q[0].ready_ps for q in self.queue.values() if q),default=MAX_TIME+1)
     def access(self,bus,op,addr,value,peek,write):

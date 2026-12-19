@@ -1,0 +1,182 @@
+{
+  "schema": 1,
+  "revision": 3,
+  "name": "extended",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "Generic lab FPGA",
+      "target": "targets/lab_fpga.json",
+      "resources": {
+        "logic": 25000,
+        "registers": 25000,
+        "dsp": 64,
+        "ram_bits": 524288,
+        "ram_blocks": 52,
+        "io_pins": 80,
+        "clock_domains": 4
+      },
+      "ram_block_bits": 10240,
+      "device_info": {
+        "family": "Generic",
+        "note": "Illustrative limits, not a manufacturer part"
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "fabric_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "10ns"
+      },
+      "x": 80,
+      "y": 70
+    },
+    {
+      "id": "rst",
+      "kind": "power_reset",
+      "device": null,
+      "params": {
+        "release": "35ns"
+      },
+      "x": 290,
+      "y": 70
+    },
+    {
+      "id": "word",
+      "kind": "input_pin",
+      "device": "fpga0",
+      "params": {
+        "width": "[15..0]",
+        "value": "16'h1234"
+      },
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "decode",
+      "kind": "verilog_seq",
+      "device": "fpga0",
+      "params": {
+        "source": "src/fpga/decode.v"
+      },
+      "x": 710,
+      "y": 70
+    },
+    {
+      "id": "filtered",
+      "kind": "fir",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "input_width": 16,
+        "coefficients": [
+          1,
+          2,
+          1
+        ],
+        "frac_bits": 2
+      },
+      "x": 80,
+      "y": 230
+    },
+    {
+      "id": "output",
+      "kind": "output_pin",
+      "device": "fpga0",
+      "params": {
+        "width": 16
+      },
+      "x": 290,
+      "y": 230
+    },
+    {
+      "id": "sample",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "1us"
+      },
+      "x": 500,
+      "y": 230
+    },
+    {
+      "id": "zero",
+      "kind": "real_constant",
+      "device": null,
+      "params": {
+        "value": 0
+      },
+      "x": 710,
+      "y": 230
+    },
+    {
+      "id": "oscillator",
+      "kind": "state_space",
+      "device": null,
+      "params": {
+        "A": [
+          [
+            0,
+            100000
+          ],
+          [
+            -100000,
+            0
+          ]
+        ],
+        "B": [
+          0,
+          0
+        ],
+        "x0": [
+          1,
+          0
+        ]
+      },
+      "x": 80,
+      "y": 390
+    }
+  ],
+  "connections": [
+    {
+      "from": "fabric_clk.out",
+      "to": "decode.clock"
+    },
+    {
+      "from": "rst.out",
+      "to": "decode.reset"
+    },
+    {
+      "from": "word.out[15..8]",
+      "to": "decode.high"
+    },
+    {
+      "from": "word.out[7..0]",
+      "to": "decode.low"
+    },
+    {
+      "from": "decode.result",
+      "to": "filtered.a"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "filtered.clk"
+    },
+    {
+      "from": "filtered.out",
+      "to": "output.a"
+    },
+    {
+      "from": "sample.out",
+      "to": "oscillator.clk"
+    },
+    {
+      "from": "zero.out",
+      "to": "oscillator.a"
+    }
+  ],
+  "buses": {}
+}

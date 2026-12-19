@@ -8,10 +8,12 @@ import json
 
 def expand(data,root):
     from .project import INDEX, ValidationError, safe_source
+    from .signals import split,suffix
+    from .hdl import parse_verilog
     flat=[]; wires=[]; public={}
     def scope(nodes,connections,prefix="",device=None,stack=()):
         if len(stack)>16:raise ValidationError("Subsystem nesting exceeds 16 levels")
-        children={}; by_name={n["id"]:n for n in nodes}
+        children={}; by_name={n["id"]:n for n in nodes}; hdl={}
         for raw in nodes:
             n=copy.deepcopy(raw); name=n["id"]
             if not INDEX.fullmatch(name) or name in children:raise ValidationError(f"Invalid or duplicate component {name}")
@@ -36,11 +38,17 @@ def expand(data,root):
             else:
                 n["id"]=full
                 if device is not None and n.get("device") in (None,"$device"):n["device"]=device
+                if n["kind"] in ("verilog","verilog_seq"):
+                    hdl[name]=parse_verilog(safe_source(root,n["params"].get("source")),n["kind"]=="verilog_seq")
+                    n["hdl"]=hdl[name]
+                    out=hdl[name]["output"]
+                    public[full+"."+out]=full+".out"
                 flat.append(n)
                 if len(flat)>100000:raise ValidationError("Expanded graph exceeds 100,000 nodes")
                 children[name]=(None,None,full)
         def resolve(endpoint,output):
-            name,sep,port=endpoint.rpartition(".")
+            base,selection=split(endpoint)
+            name,sep,port=base.rpartition(".")
             if not sep or name not in children:raise ValidationError(f"Unknown subsystem endpoint {endpoint}")
             ins,outs,full=children[name]
             if full is not None:
@@ -48,11 +56,21 @@ def expand(data,root):
                 node=by_name[name]
                 kind=node["kind"]
                 allowed=(["out","level","empty","full"] if kind=="fifo" else ["out"]) if output else CATALOG.get(kind,(-1,[],None))[1]
+                if kind=="state_space" and output:allowed=["out",*[f"x{i}" for i in range(len(node["params"].get("x0",[])))]]
+                if name in hdl:
+                    allowed=["out",hdl[name]["output"]] if output else list(hdl[name]["inputs"])
+                    if output and port==hdl[name]["output"]:port="out"
                 if port not in allowed:raise ValidationError(f"Unknown port {endpoint}")
-                return full+"."+port if output else [full+"."+port]
+                result=full+"."+port+suffix(selection)
+                return result if output else [result]
             ports=outs if output else ins
             if port not in ports:raise ValidationError(f"Unknown exposed port {endpoint}")
-            return ports[port]
+            result=ports[port]
+            def append_range(value):
+                base,old=split(value)
+                if selection and old:raise ValidationError("Nested selections not supported")
+                return value+suffix(selection)
+            return append_range(result) if output else [append_range(v) for v in result]
         for w in connections:
             source=resolve(w["from"],True)
             for dest in resolve(w["to"],False):wires.append({"from":source,"to":dest})

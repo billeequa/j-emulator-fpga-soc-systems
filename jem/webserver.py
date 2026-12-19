@@ -8,8 +8,17 @@ import os
 import tempfile
 from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, safe_source, catalog_info, subsystem_catalog
 from .sim import Simulation
+from .targets import catalog as target_catalog
+from .signals import describe_interfaces as interfaces
 
 ASSETS=Path(__file__).with_name("web")
+def browser_safe(value):
+    # Preserve bit-vector values past the JavaScript exact integer range.
+    if type(value)==int and abs(value)>2**53-1:return str(value)
+    if isinstance(value,dict):return {k:browser_safe(v) for k,v in value.items()}
+    if isinstance(value,(tuple,list)):return [browser_safe(v) for v in value]
+    return value
+
 class Workspace:
     def __init__(self,path):
         self.path=manifest_path(path)
@@ -21,6 +30,30 @@ class Workspace:
         self.revision=None
     def dispatch(self,action,body):
         p=Project.load(self.path)
+        if action=="describe":return interfaces(body.get("nodes",[]),p.root)
+        if action=="group":
+            if body.get("revision")!=p.data.get("revision"):raise ValidationError("Project changed on disk; reload")
+            p.group(body["id"],body["members"]).save();self.close();return p.data
+        if action=="component_read":
+            path=safe_source(p.root,body["source"])
+            if not path.is_relative_to((p.root/"components").resolve()) or path.suffix!=".json":raise ValidationError("Select a component definition")
+            raw=path.read_bytes()
+            return {"definition":json.loads(raw),"hash":hashlib.sha256(raw).hexdigest(),"revision":p.data["revision"]}
+        if action=="component_save":
+            path=safe_source(p.root,body["source"])
+            if not path.is_relative_to((p.root/"components").resolve()) or path.suffix!=".json":raise ValidationError("Select a component definition")
+            if body.get("revision")!=p.data["revision"] or body.get("hash")!=hashlib.sha256(path.read_bytes()).hexdigest():
+                raise ValidationError("Component or project changed on disk; reload")
+            d=body["definition"]
+            if d.get("schema")!=1 or not isinstance(d.get("nodes"),list) or not isinstance(d.get("connections"),list) or not isinstance(d.get("ports"),dict):raise ValidationError("Malformed component draft")
+            raw=(json.dumps(d,indent=2,allow_nan=False)+"\n").encode()
+            fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".jem-component-")
+            try:
+                with os.fdopen(fd,"wb") as f:f.write(raw)
+                os.replace(tmp,path)
+            finally:
+                if os.path.exists(tmp):os.unlink(tmp)
+            p.save();self.close();return {"hash":hashlib.sha256(raw).hexdigest(),"revision":p.data["revision"]}
         if action=="save":
             data=body["project"]
             if data.get("revision")!=p.data.get("revision"): raise ValidationError("Project changed on disk; reload before saving")
@@ -82,7 +115,7 @@ def serve(path,port=8765):
         def local(self):
             return self.headers.get("Host") in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
         def reply(self,obj,status=200,mime="application/json"):
-            data=json.dumps(obj,allow_nan=False).encode() if mime=="application/json" else obj
+            data=json.dumps(browser_safe(obj),allow_nan=False).encode() if mime=="application/json" else obj
             self.send_response(status); self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
@@ -97,7 +130,9 @@ def serve(path,port=8765):
                 if self.path in ("/app.js","/style.css"):
                     return self.reply((ASSETS/self.path[1:]).read_bytes(),mime="application/javascript" if self.path.endswith(".js") else "text/css")
                 if self.path=="/api/project":
-                    return self.reply({"ok":True,"result":{"project":Project.load(workspace.path).data,"catalog":catalog_info(),"profiles":PROFILES,"components":subsystem_catalog(workspace.path.parent)}})
+                    p=Project.load(workspace.path)
+                    return self.reply({"ok":True,"result":{"project":p.data,"catalog":catalog_info(),"profiles":PROFILES,
+                       "components":subsystem_catalog(p.root),"interfaces":interfaces(p.data["nodes"],p.root),"targets":target_catalog(p.root)}})
                 self.reply({"ok":False,"error":"Not found"},404)
             except Exception as e: self.reply({"ok":False,"error":str(e)},400)
         def do_POST(self):

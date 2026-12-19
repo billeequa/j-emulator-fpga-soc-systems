@@ -1,4 +1,4 @@
-/* Standalone deterministic event kernel. All digital values are unsigned. */
+/* Standalone deterministic event kernel. Digital values are raw bit vectors. */
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -6,16 +6,20 @@
 #include <math.h>
 #include <limits.h>
 enum { CONST, CLOCK, COUNTER, REG, ADD, XOR, AND, OR, NOT, MUL, CALLBACK,
-       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B };
+       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B, MUX, EQ, LT, SLICE, CONCAT, ZERO_EXT, SIGN_EXT, ACCUM, MAC, SHIFT_REG, SYNC, ROM, PWM, EDGE, POWER_RESET, REAL_MUL, REAL_SUB, LINEAR_STATE, ODE, EXPR, FIR, SIGNED_LT, STATE_SPACE, STATE_VIEW };
 typedef uint64_t (*Callback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
-typedef uint64_t (*TaskCallback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+typedef uint64_t (*TaskCallback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+typedef uint64_t (*ExprCallback)(const uint64_t *);
 typedef double (*RealCallback)(double,double,uint64_t,double,double);
 typedef struct {
-    int kind, a, b, clk, c, d;
+    int kind, a, b, clk, c, d, input_width, frac_bits;
     uint64_t mask, init, param, period, first;
     Callback fn;
     RealCallback real_fn;
     TaskCallback task_fn;
+    ExprCallback expr_fn;
+    const uint64_t *table;
+    double coefficient;
 } Node;
 #include "storage.c"
 typedef struct {
@@ -31,6 +35,8 @@ typedef struct {
 static double real(uint64_t u) { double d; memcpy(&d,&u,8); return d; }
 static uint64_t bits(double d) { uint64_t u; memcpy(&u,&d,8); return u; }
 static uint64_t value(Sim *s,int i) { return i<0 ? 0 : s->v[i]; }
+#include "ip.c"
+#include "dynamics.c"
 static uint64_t compute(Sim *s,size_t i) {
     Node *n=&s->nodes[i];
     uint64_t a=value(s,n->a), b=value(s,n->b), p=n->param, old=s->v[i];
@@ -44,7 +50,16 @@ static uint64_t compute(Sim *s,size_t i) {
         case NOT: return ~a;
         case MUL: return a*b;
         case CALLBACK: case CLOCKED_CALLBACK: return n->fn(a,b,s->time,old,p);
-        case MMIO_TASK: return n->task_fn(a,b,value(s,n->c),s->time,old,p);
+        case MMIO_TASK: return n->task_fn(a,b,value(s,n->c),value(s,n->d),s->time,old,p);
+        case EXPR: return n->expr_fn(s->v);
+        case MUX: case EQ: case LT: case SLICE: case CONCAT: case ZERO_EXT: case SIGN_EXT:
+        case ACCUM: case MAC: case SHIFT_REG: case SYNC: case ROM: case PWM: case EDGE: case FIR: case SIGNED_LT:
+            return ip_compute(s,i,a,b,p,old);
+        case REAL_MUL: return bits(real(a)*real(b));
+        case REAL_SUB: return bits(real(a)-real(b));
+        case LINEAR_STATE: case ODE: return dynamics_compute(s,i,a,b,old);
+        case STATE_SPACE:return state_space_edge(s,i,real(a));
+        case STATE_VIEW:return s->storage[n->a].words[p];
         case RAM: return ram_edge(&s->storage[i],a,b,value(s,n->c),value(s,n->d),n->mask);
         case FIFO: return fifo_edge(&s->storage[i],a,b,value(s,n->c),old,n->mask);
         case FIFO_STATUS: {
@@ -96,12 +111,14 @@ Sim *jem_create(const Node *nodes,size_t n,const size_t *order,size_t count) {
     memcpy(s->nodes,nodes,n*sizeof(Node)); memcpy(s->order,order,count*sizeof(size_t));
     for(size_t i=0;i<n;i++) {
         s->v[i]=nodes[i].init&nodes[i].mask;
-        if(nodes[i].kind==RAM || nodes[i].kind==FIFO) {
+        if(nodes[i].kind==SYNC)s->storage[i].aux=s->v[i];
+        if(nodes[i].kind==RAM || nodes[i].kind==FIFO || nodes[i].kind==FIR || nodes[i].kind==STATE_SPACE) {
             s->storage[i].depth=(size_t)nodes[i].param;
             s->storage[i].words=calloc(s->storage[i].depth,sizeof(uint64_t));
             if(!s->storage[i].words){jem_free(s);return NULL;}
+            if(nodes[i].kind==STATE_SPACE){size_t dim=s->storage[i].depth;memcpy(s->storage[i].words,nodes[i].table+dim*dim+dim,dim*sizeof(uint64_t));}
         }
-        s->next[i]=nodes[i].kind==CLOCK?nodes[i].first:UINT64_MAX;
+        s->next[i]=(nodes[i].kind==CLOCK || nodes[i].kind==POWER_RESET)?nodes[i].first:UINT64_MAX;
     }
     settle(s); return s;
 }
@@ -120,7 +137,9 @@ int jem_step(Sim *s,uint64_t limit) {
     s->time=t;
     memset(s->rise,0,s->n);
     for(size_t i=0;i<s->n;i++) if(s->next[i]==t) {
-        Node *n=&s->nodes[i]; s->v[i]^=1; s->rise[i]=(unsigned char)s->v[i];
+        Node *n=&s->nodes[i]; s->v[i]^=1;
+        if(n->kind==POWER_RESET){s->next[i]=UINT64_MAX;continue;}
+        s->rise[i]=(unsigned char)s->v[i];
         uint64_t d=s->rise[i]?n->period/2:n->period-n->period/2;
         s->next[i]=UINT64_MAX-t<=d?UINT64_MAX:t+d;
     }

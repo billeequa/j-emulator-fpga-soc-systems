@@ -12,7 +12,7 @@ def capture(sim,duration,probes,trigger,threshold=0.5,edge="rising",pre=128,post
     end=sim.time_ps+ticks(duration)
     if end>MAX_TIME:raise ValidationError("Time overflow")
     probes=list(dict.fromkeys([*probes,trigger]))
-    for p in probes:sim._id(p)
+    for p in probes:sim.peek(p)
     def row():return {"time_ps":sim.time_ps,**{p:sim.peek(p) for p in probes}}
     before=deque(maxlen=pre); before.append(row())
     previous=sim.peek(trigger)>=threshold
@@ -38,7 +38,7 @@ def sample(sim,signal,period,count,max_events=100000):
     """Observe exactly count evenly spaced points, with intervening events."""
     dt=ticks(period)
     if dt<1 or type(count)!=int or not 1<=count<=65536:raise ValidationError("Invalid sample interval or count")
-    sim._id(signal)
+    sim.peek(signal)
     start=sim.time_ps
     if start+(count-1)*dt>MAX_TIME:raise ValidationError("Time overflow")
     result=[];events=0

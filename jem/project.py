@@ -33,7 +33,7 @@ CATALOG = {
     "python_state": (19, ["a","b","clk"], "environment"),
     "c_state": (19, ["a","b","clk"], "environment"),
     "mmio_register": (20, [], "fpga"),
-    "processor_mmio": (21, ["a","b","irq","clk"], "processor"),
+    "processor_mmio": (21, ["a","b","irq","reset","clk"], "processor"),
     "register_enable": (22, ["a","b","clk"], "fpga"),
     "shift_left": (24, ["a","b"], "fpga"),
     "shift_right": (25, ["a","b"], "fpga"),
@@ -43,17 +43,43 @@ CATALOG = {
     "ram": (28, ["a","b","c","d","clk"], "fpga"),
     "fifo": (29, ["a","b","c","clk"], "fpga"),
     "subtract": (31, ["a","b"], "fpga"),
+    "mux": (33, ["a","b","c"], "fpga"),
+    "equal": (34, ["a","b"], "fpga"),
+    "less_than": (35, ["a","b"], "fpga"),
+    "slice": (36, ["a"], "fpga"),
+    "concat": (37, ["a","b"], "fpga"),
+    "zero_extend": (38, ["a"], "fpga"),
+    "sign_extend": (39, ["a"], "fpga"),
+    "accumulator": (40, ["a","clk"], "fpga"),
+    "mac": (41, ["a","b","c","clk"], "fpga"),
+    "shift_register": (42, ["a","clk"], "fpga"),
+    "synchronizer": (43, ["a","clk"], "fpga"),
+    "rom": (44, ["a"], "fpga"),
+    "pwm": (45, ["a","clk"], "fpga"),
+    "edge_detect": (46, ["a","clk"], "fpga"),
+    "power_reset": (47, [], "system"),
+    "input_pin": (0, [], "fpga"),
+    "output_pin": (3, ["a"], "fpga"),
+    "real_multiply": (48, ["a","b"], "environment"),
+    "real_subtract": (49, ["a","b"], "environment"),
+    "linear_state": (50, ["a","clk"], "environment"),
+    "python_ode": (51, ["a","b","clk"], "environment"),
+    "c_ode": (51, ["a","b","clk"], "environment"),
+    "fir": (53, ["a","clk"], "fpga"),
+    "nco": (40, ["a","clk"], "fpga"),
+    "signed_less_than": (54, ["a","b"], "fpga"),
+    "state_space": (55, ["a","clk"], "environment"),
     "subsystem": (-1, [], "fpga"),
 }
-KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32}
+KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32,"_expression":52,"_pack":52,"_state_view":56}
 PROFILES = {
     "unconstrained": {"logic": None, "registers": None, "dsp": None, "ram_bits": None},
     "small": {"logic": 25000, "registers": 25000, "dsp": 64, "ram_bits": 524288},
     "medium": {"logic": 100000, "registers": 100000, "dsp": 256, "ram_bits": 2097152},
     "large": {"logic": 500000, "registers": 500000, "dsp": 1024, "ram_bits": 16777216},
 }
-REAL = {"real_constant","real_add","gain","integrator","dac","python_real","c_real","python_state","c_state"}
-PLUGINS = {"python","c","processor","python_real","c_real","python_state","c_state","processor_mmio"}
+REAL = {"real_constant","real_add","gain","integrator","dac","python_real","c_real","python_state","c_state","real_multiply","real_subtract","linear_state","python_ode","c_ode","state_space"}
+PLUGINS = {"python","c","processor","python_real","c_real","python_state","c_state","processor_mmio","python_ode","c_ode"}
 INDEX = re.compile(r"^[A-Za-z_][A-Za-z_0-9-]*$")
 MAX_TIME = 2**64-2
 
@@ -85,6 +111,14 @@ def ticks(value):
     return int(n)
 
 def _uint(value,width,label):
+    if isinstance(value,str):
+        try:
+            if re.fullmatch(r"\d+'[bBoOdDhH][0-9a-fA-F_]+",value):
+                size,data=value.split("'");v=int(data[1:].replace("_",""),{"b":2,"o":8,"d":10,"h":16}[data[0].lower()])
+                if not 1<=int(size)<=64 or v>=2**int(size):raise ValueError
+                value=v
+            else:value=int(value,0) if not value.isdecimal() else int(value)
+        except ValueError:raise ValidationError(f"{label}: invalid unsigned literal")
     if isinstance(value,bool) or not isinstance(value,int) or not 0<=value<2**width:
         raise ValidationError(f"{label} must be unsigned {width}-bit integer")
     return value
@@ -115,23 +149,25 @@ class Project:
         self.data=copy.deepcopy(data)
     @classmethod
     def new(cls,path,profile="unconstrained"):
-        if profile not in PROFILES: raise ValidationError(f"Unknown profile {profile}")
+        from .targets import resolve
         return cls(path,{"schema":1,"revision":0,"name":manifest_path(path).parent.name if manifest_path(path).name=="project.json" else Path(path).stem,"policy":"advisory",
-                         "devices":{"fpga0":{"profile":profile,"resources":copy.deepcopy(PROFILES[profile])}},
+                         "devices":{"fpga0":resolve(manifest_path(path).parent,profile)},
                          "nodes":[],"connections":[],"buses":{}})
     @classmethod
     def load(cls,path):
         path=manifest_path(path)
         return cls(path,json.loads(path.read_text()))
     def add_device(self,id,profile):
-        if not INDEX.fullmatch(id) or id in self.data["devices"] or profile not in PROFILES:
+        if not INDEX.fullmatch(id) or id in self.data["devices"]:
             raise ValidationError("Invalid or duplicate device/profile")
-        self.data["devices"][id]={"profile":profile,"resources":copy.deepcopy(PROFILES[profile])}
+        from .targets import resolve
+        self.data["devices"][id]=resolve(self.root,profile)
         return self
     def retarget(self,id,profile):
-        if id not in self.data["devices"] or profile not in PROFILES:
+        if id not in self.data["devices"]:
             raise ValidationError("Unknown device/profile")
-        self.data["devices"][id]={"profile":profile,"resources":copy.deepcopy(PROFILES[profile])}
+        from .targets import resolve
+        self.data["devices"][id]=resolve(self.root,profile)
         return self
     def add(self,kind,id,**params):
         if kind not in CATALOG or not INDEX.fullmatch(id) or any(n["id"]==id for n in self.data["nodes"]):
@@ -141,6 +177,12 @@ class Project:
         device=params.pop("device","fpga0") if CATALOG[kind][2]=="fpga" else params.pop("device",None)
         self.data["nodes"].append({"id":id,"kind":kind,"device":device,"params":params,"x":x,"y":y})
         return self
+    def interfaces(self):
+        from .signals import describe_interfaces
+        return describe_interfaces(self.data["nodes"],self.root)
+    def group(self,id,members):
+        from .components import group
+        return group(self,id,members)
     def add_bus(self,id,latency="10ns"):
         buses=self.data.setdefault("buses",{})
         if not INDEX.fullmatch(id) or id in buses or ticks(latency)<=0:

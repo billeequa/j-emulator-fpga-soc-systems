@@ -1,7 +1,10 @@
 """Validate, flatten, type-check and schedule the saved graph."""
 from .project import CATALOG, REAL, PLUGINS, INDEX, ValidationError, ticks, _uint, _number, safe_source
 from .hierarchy import expand
-from .hdl import parse_verilog
+from .signals import width
+from .ip import configure, resources as use_resources, ONE_BIT
+from .wiring import wire_graph
+from .targets import validate as validate_target
 
 def elaborate(self,policy=None):
     d=self.data
@@ -11,26 +14,29 @@ def elaborate(self,policy=None):
     devices=d["devices"]
     for id,dev in devices.items():
         if not INDEX.fullmatch(id): raise ValidationError(f"Invalid device {id}")
-        for k in ("logic","registers","dsp","ram_bits"):
-            v=dev["resources"].get(k)
-            if v is not None and (type(v)!=int or v<0): raise ValidationError(f"Invalid {id}.{k} budget")
+        validate_target(dev)
     nodes,wires,aliases=expand(d,self.root); ids={}; memory_words=0
     for i,n in enumerate(nodes):
         id=n["id"]; k=n["kind"]; p=n.setdefault("params",{})
         if not INDEX.fullmatch(id) or id in ids or k not in CATALOG: raise ValidationError(f"Invalid or duplicate node {id}")
         ids[id]=i
-        width=p.get("width",32 if k=="mmio_register" else 8)
-        if type(width)!=int or not 1<=width<=64: raise ValidationError(f"{id}: width must be 1..64")
-        n["width"]=1 if k=="clock" else 64 if k in REAL else width
+        w=width(p.get("width",32 if k=="mmio_register" else 8),id)
+        n["width"]=1 if k=="clock" or k in ONE_BIT else 64 if k in REAL else w
+        if k in ("verilog","verilog_seq"):n["width"]=n["hdl"]["width"]
         n["type"]="real" if k in REAL else "clock" if k=="clock" else "uint"
-        n["ports"]=CATALOG[k][1]; n["inputs"]={}; n["lowered"]=k
+        n["ports"]=list(CATALOG[k][1]); n["inputs"]={}; n["lowered"]=k
+        if k in ("verilog","verilog_seq"):
+            h=n["hdl"];n["ports"]=list(h["inputs"]);n["clock_port"]=h["clock"]
+            n["port_specs"]={name:("clock" if name==h["clock"] else "uint",w) for name,w in h["inputs"].items()}
+            n["lowered"]="_expression";n["hdl_cost"]=h["cost"]
+        else:n["clock_port"]="clk" if "clk" in n["ports"] else None
         n["initial"]=_number(p.get("initial",p.get("value",0)),id) if k in REAL else _uint(p.get("initial",p.get("value",0)),n["width"],id)
-        if k=="constant": n["initial"]=_uint(p.get("value",0),width,id)
+        if k in ("constant","input_pin"): n["initial"]=_uint(p.get("value",0),w,id)
         if k=="real_constant": n["initial"]=_number(p.get("value",0),id)
         if k=="clock":
             n["period"]=ticks(p.get("period","10ns")); n["first"]=ticks(p.get("first_edge",n["period"]))
             if n["period"]<2 or n["first"]<1 or n["initial"]!=0: raise ValidationError(f"{id}: clock needs period >= 2ps, positive first edge and initial 0")
-        if k in ("counter","reset_counter"): n["param"]=_uint(p.get("increment",1),width,id)
+        if k in ("counter","reset_counter"): n["param"]=_uint(p.get("increment",1),w,id)
         if k in ("gain","adc","dac"):
             n["param"]=_number(p.get("scale",1),id)
             if k in ("adc","dac") and n["param"]<=0: raise ValidationError(f"{id}: scale must be > 0")
@@ -42,40 +48,30 @@ def elaborate(self,policy=None):
             n["param"]=depth
         if k in PLUGINS or k in ("verilog","verilog_seq"):
             n["source"]=safe_source(self.path.parent,p.get("source"))
-            if k in ("verilog","verilog_seq"): n["lowered"]=parse_verilog(n["source"],width,k=="verilog_seq")
-            else: n["param"]=_number(p.get("param",0),id) if k in REAL else _uint(p.get("param",0),64,id)
+            if k in PLUGINS: n["param"]=_number(p.get("param",0),id) if k in REAL else _uint(p.get("param",0),64,id)
+        configure(n)
+        if k in ("rom","fir"):
+            memory_words+=n["param"]
+            if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
         if CATALOG[k][2]=="fpga" and n.get("device") not in devices:
             raise ValidationError(f"{id}: choose existing FPGA device")
     for i,n in enumerate(list(nodes)):
+        if n["kind"]=="state_space":
+            for index in range(n["param"]):
+                key=f"{n['id']}.x{index}";ids[key]=len(nodes)
+                nodes.append(dict(id=key,kind="_state_view",lowered="_state_view",type="real",width=64,
+                                  params={},ports=["a"],inputs={"a":i},initial=0.0,param=index,synthetic=True))
         if n["kind"]!="fifo":continue
-        for port,width,flag in (("level",n["param"].bit_length(),0),("empty",1,1),("full",1,2)):
+        for port,status_width,flag in (("level",n["param"].bit_length(),0),("empty",1,1),("full",1,2)):
             key=n["id"]+"."+port
             ids[key]=len(nodes)
-            nodes.append({"id":key,"kind":"_fifo_status","lowered":"_fifo_status","type":"uint","width":width,
+            nodes.append({"id":key,"kind":"_fifo_status","lowered":"_fifo_status","type":"uint","width":status_width,
                           "params":{},"ports":["a"],"inputs":{"a":i},"initial":0,"param":flag,"device":n["device"]})
-    for alias,endpoint in aliases.items():
-        key=endpoint.removesuffix(".out")
-        if key not in ids:raise ValidationError(f"Unknown output {alias}: {endpoint}")
-    for wire in wires:
-        a,sep,o=wire["from"].rpartition("."); b,sep2,p=wire["to"].rpartition(".")
-        srcid=a if o=="out" else wire["from"]
-        if not sep or not sep2 or srcid not in ids or b not in ids or p not in nodes[ids[b]]["ports"] or nodes[ids[b]]["kind"]=="_fifo_status":
-            raise ValidationError(f"Unknown port: {wire}")
-        src=nodes[ids[srcid]]; dst=nodes[ids[b]]
-        if p in dst["inputs"]: raise ValidationError(f"Multiple writers: {b}.{p}")
-        expected="clock" if p=="clk" else "real" if dst["kind"] in {"real_add","gain","integrator","adc","python_real","c_real","python_state","c_state"} else "uint"
-        if expected!=src["type"]: raise ValidationError(f"Type mismatch: {a}.out ({src['type']}) -> {b}.{p} ({expected})")
-        if expected=="uint":
-            sz=1 if dst["kind"] in ("register_enable","reset_register","reset_counter") and p=="b" else dst["params"].get("width",32 if dst["kind"]=="mmio_register" else 8)
-            if dst["kind"]=="ram":
-                sz=max(1,(dst["param"]-1).bit_length()) if p in ("b","c") else 1 if p=="d" else dst["width"]
-            if dst["kind"]=="fifo" and p in ("b","c") or p=="irq":sz=1
-            if src["width"]!=sz: raise ValidationError(f"Width mismatch: {a}.out -> {b}.{p}")
-        dst["inputs"][p]=ids[srcid]
+    wire_graph(nodes,ids,wires,aliases)
     for n in nodes:
         required={"clk"} if n["kind"]=="processor_mmio" else set(n["ports"])
         if not required<=set(n["inputs"]): raise ValidationError(f"{n['id']}: missing ports {required-set(n['inputs'])}")
-    comb={i for i,n in enumerate(nodes) if n["ports"] and "clk" not in n["ports"]}
+    comb={i for i,n in enumerate(nodes) if (n["ports"] or n["lowered"]=="_expression") and not n.get("clock_port")}
     order=[]; visiting=set(); done=set()
     def visit(i):
         if i in visiting: raise ValidationError(f"Combinational cycle at {nodes[i]['id']}")
@@ -87,27 +83,31 @@ def elaborate(self,policy=None):
     # Propagate digital clock domains through combinational paths.
     domains=[set() for n in nodes]
     for i,n in enumerate(nodes):
-        if "clk" in n["ports"]: domains[i]={n["inputs"]["clk"]}
+        if n.get("clock_port"): domains[i]={n["inputs"][n["clock_port"]]}
     for i in order:
         domains[i]=set().union(*(domains[j] for j in nodes[i]["inputs"].values()))
     warnings=[]
     for n in nodes:
-        if "clk" in n["ports"]:
-            c=n["inputs"]["clk"]
+        if n.get("clock_port"):
+            c=n["inputs"][n["clock_port"]]
             for p,j in n["inputs"].items():
-                if p!="clk" and domains[j]-{c}:
+                if p!=n["clock_port"] and domains[j]-{c} and n["kind"]!="synchronizer":
                     if n["params"].get("allow_async") is not True: raise ValidationError(f"{n['id']}.{p}: crossing clock domains; explicit allow_async required")
                     warnings.append(f"{n['id']}.{p}: raw asynchronous crossing (no metastability model)")
     from .mmio import validate_buses
     validate_buses(d.get("buses",{}),nodes)
-    resources={id:{k:0 for k in ("logic","registers","dsp","ram_bits")} for id in devices}
+    resources={id:{k:0 for k in ("logic","registers","dsp","ram_bits","io_pins","clock_domains","ram_blocks")} for id in devices}
+    clocks={id:set() for id in devices}
     for n in nodes:
-        if n["kind"]=="_fifo_status" or CATALOG[n["kind"]][2]!="fpga": continue
-        r=resources[n["device"]]; k=n["lowered"]; w=n["width"]
-        if k=="mmio_register" or "clk" in n["ports"]: r["registers"]+=w
-        if k in ("counter","add","subtract","xor","and","or","not","register_enable","shift_left","shift_right","reset_register","reset_counter"): r["logic"]+=w
-        if k in ("ram","fifo"):r["ram_bits"]+=w*n["param"]
-        if k=="multiply": r["dsp"]+=((w+17)//18)**2
+        if n.get("synthetic") or n["kind"]=="_fifo_status" or CATALOG[n["kind"]][2]!="fpga": continue
+        r=resources[n["device"]];use_resources(n,r)
+        if n["lowered"]=="_expression" and n.get("clock_port") and "clk" not in n["ports"]:r["registers"]+=n["width"]
+        if n.get("clock_port"):clocks[n["device"]].add(n["inputs"][n["clock_port"]])
+        if n["kind"] in ("ram","fifo","rom"):
+            block=devices[n["device"]].get("ram_block_bits",10240)
+            if type(block)!=int or block<=0:raise ValidationError("Invalid ram_block_bits")
+            r["ram_blocks"]+=(n["param"]*n["width"]+block-1)//block
+    for id in devices:resources[id]["clock_domains"]=len(clocks[id])
     for id,r in resources.items():
         for k,v in r.items():
             limit=devices[id]["resources"].get(k)
