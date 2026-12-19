@@ -1,0 +1,327 @@
+# J-Emulator system specification
+
+**Draft 0.1 · Design stage**  
+This document defines the first usable release and its acceptance tests. Names, file formats and commands below are proposed interfaces. No implementation is implied.
+
+## 1. Purpose and release boundary
+
+Build a standalone laboratory for designing, connecting and testing digital hardware, embedded C software and physical systems. A user can draw a circuit in a browser, let a script extend it, run the result from a terminal and inspect the same experiment interactively. A project may contain only a physical model, only logic, or any number of devices in any combination.
+
+A device profile sets the hardware budget for a project. The same application must support an unconstrained experiment, a custom board and a saved design with pinned hardware limits. No example project defines a privileged component type, connection topology or clock.
+
+**Release contract.** “Must” and “shall” describe requirements for the first usable release (R1). The milestones in §12 are incremental development checkpoints. Items marked later are outside R1. Interface spellings and engineering defaults are provisional until the first working example exercises them.
+
+| Area | R1 | Later |
+|---|---|---|
+| Authoring | Local browser editor, complete CLI, Python construction and automation API | Optional terminal UI |
+| Processor | Native C callbacks, explicit virtual timing, modeled memory and peripherals | ARM instruction execution against the same device interfaces |
+| FPGA | Typed logic graph, standard blocks, restricted Verilog-2001 input, resource budgets | Wider HDL coverage, eventual synthesizable Verilog export |
+| Environment | Imported C and Python models, built-in signal and state-space blocks | Additional numerical solvers and model libraries |
+| Observation | Deterministic stepping, triggers, traces, assertions, sweeps, replay and compatible snapshots | Extended instrument models and hardware connections |
+
+R1 excludes vendor tools, physical synthesis, bitstreams, placement, routing, timing closure, analog transistor simulation, Linux boot and automatic conversion of arbitrary programs into circuits. A successful build means the simulator can execute the specified model under the selected policy.
+
+## 2. Standalone architecture
+
+The baseline installation requires a C11 compiler and CPython 3.11+ with its standard library. A browser is needed only for interactive graphical use. Ship the UI as local HTML, CSS and JavaScript. No required package downloads, JavaScript build chain, vendor SDK, separate HDL simulator, remote service or network access beyond loopback. User models may declare optional dependencies. The bundled projects must run without them.
+
+| Part | Responsibility |
+|---|---|
+| C kernel | Event queue, clock generation, fixed-width arithmetic, logic evaluation, memory, signal routing, native models and trace buffers |
+| Python library | Project I/O, graph operations, validation, Verilog parsing, elaboration, build cache, test runner and native library loading |
+| CLI and browser service | Two clients of the same project operations and session commands |
+| Local browser | Hierarchical editing, source navigation, inspection, instruments and run controls |
+
+Use a small versioned C interface with fixed-width scalar types and explicit buffer lengths. Python can bind it through `ctypes`. Keep high-rate native signal paths inside the kernel. Only scheduled Python callbacks and requested observations cross into Python. A headless batch run starts no web server. An interactive session may accept both CLI and browser clients.
+
+Allocate memory according to instantiated components and active buffers. Selecting a device with a large unused fabric must not allocate one object per available LUT. Bound trace buffers, stream long captures to disk and report dropped samples. Benchmark elapsed time, peak memory and events per second separately for native, Python and traced runs. Record the host and model with each result.
+
+## 3. Projects, devices and workspaces
+
+### 3.1 Object model
+
+- A **device profile** defines a reusable FPGA, processor or integrated SoC. It describes available resources, legal configurations, clocks, reset inputs, memory regions and peripheral interfaces.
+- A **board** instantiates one or more devices and fixes their onboard wiring, oscillators, converters, external memory and connectors. A board can expose named ports and be saved as a template.
+- A **component definition** declares ports, parameters, state, timing and an implementation. An **instance** owns its state and parameter values. A **subsystem** groups instances and exports selected ports. Nesting and reuse must preserve isolation between copies.
+- A **project** saves the selected targets, application and hardware sources, environment, interconnections, experiments, probes and layouts. A **run** binds one project revision to a parameter set, initial conditions and seed.
+
+New Project offers a board, individual device, custom profile, template or unconstrained target. Open Project restores the complete saved design. Users can save, save as, clone, retarget and export portable project bundles. Retargeting shows a dry-run report of resource, pin, clock, peripheral and address conflicts before changing the project. Preserve unresolved connections for repair.
+
+The editor presents System, Processor, FPGA and Environment views into one hierarchy. System exposes cross-domain wiring. Each other view supports block placement, connections, parameters, source editing, inspection and independent tests. A processor view can contain tasks, memories, timers, interrupt routes and devices. Source files remain editable outside the application.
+
+### 3.2 Durable representation
+
+Use versioned UTF-8 JSON, stable object IDs, project-relative paths, reproducible ordering and atomic saves. Keep display coordinates separate from behavior. A proposed project tree follows.
+
+```text
+experiment/
+  project.json              # hierarchy, instances, parameters, connections
+  targets/                  # pinned device and board definitions
+  components/               # local block definitions and register maps
+  src/processor/            # C application and headers
+  src/fpga/                 # Verilog and Python graph builders
+  src/environment/          # C and Python physical models
+  experiments/              # scenarios, assertions, probes and seeds
+  layouts/                  # view state keyed by stable IDs
+  build/                    # disposable generated files and native libraries
+  runs/                     # run manifests, logs, traces and snapshots
+```
+
+Copy selected profile definitions into the project. A library update must never silently retarget an existing experiment. A portable save includes referenced sources and assets, reports unresolved external dependencies and excludes host binaries by default. Reject unknown incompatible schema versions with a migration diagnostic.
+
+### 3.3 Equivalence of graphical and scripted design
+
+The CLI, Python API and browser issue the same validated graph operations. Support create, delete, move, group, expose port, connect, disconnect, edit, inspect and undo as transactions. A stale revision fails with a conflict diagnostic. Display-only edits leave the executable model unchanged.
+
+A Python builder can generate a hierarchy programmatically. Preserve its source and the origin of generated objects. Expose its parameters in the GUI. For changes to generated internals, let users edit the generator or explicitly detach a materialized copy. Never overwrite hand-written source to reflect a graphical edit. Arbitrary C, Python and HDL behavior appears as a block with ports, source and inspectable state. Supported HDL can also expose its elaborated logic as a read-only diagram.
+
+## 4. Components and typed interconnection
+
+Any compatible endpoints can communicate regardless of workspace, device or implementation language. Enforce compatibility at the port boundary. Component code may access other components only through declared interfaces. Debug probes use a separate observation API and cannot implicitly feed values into the design.
+
+| Interface | Required information | Example |
+|---|---|---|
+| Digital value | Direction, width, signedness, fractional bits, clock domain or asynchronous designation | Signed 16-bit I/Q pair |
+| Sample stream | Payload type, valid/ready rules or continuous rate, clock, overflow policy | Decimator to FIFO |
+| Physical signal | Real or complex value, unit, sample/hold convention, direct dependence on inputs | Sensor output in V |
+| Clock and reset | Edge, period or frequency, phase, polarity, reset synchronization | Independent DAC strobe |
+| Event or interrupt | Payload, trigger, priority and acknowledgement behavior | Fault interrupt |
+| Transaction | Initiator, target, address and data widths, ordering and latency | Processor register read |
+
+Allow fan-out. Require a declared arbiter or resolution rule for multiple writers. Validate required connections, direction, units, ranges, representation, ownership, address overlap and timing. Require explicit casts, rescaling, converters, clock-domain crossings and protocol adapters where semantics differ. A real voltage entering a digital port must pass through an ADC model. Diagnose unbroken zero-delay feedback cycles with the path through the graph. Stateful feedback with a defined delay is legal.
+
+A component manifest declares its version, entry points, dependencies, port schema, parameter constraints, initialization, direct feedthrough, clocks or wake conditions, timing, resource model and snapshot capability. A proposed connection record uses stable instance and port identifiers.
+
+```json
+{
+  "from": {"instance": "adc0", "port": "sample"},
+  "to": {"instance": "controller0", "port": "measurement"},
+  "delay": "0ns"
+}
+```
+
+Import existing source files by reference or copy. Use a small adapter when existing functions lack the component calling convention. Parse supported Verilog ports automatically. Binding a file must never require changes to the kernel. Reject unsupported declarations with a path, location and remedy.
+
+For C and Python models, provide callbacks for initialization, reset, evaluation, state update, optional event delivery, cleanup and optional state serialization. Evaluation may read inputs and state but must be free of side effects. State updates and scheduled effects commit at defined event boundaries. Each instance receives private state, typed I/O, parameters, virtual time and a seeded random stream. Use integer status codes and structured errors at the C boundary. Capture Python exceptions with component path and virtual time.
+
+## 5. Virtual time and execution
+
+### 5.1 Clocks
+
+One event scheduler orders virtual time. Each clock source has its own frequency, phase, duty cycle and start/stop state. A device may use several clocks. Sharing a time coordinate implies no phase lock. Support fixed frequency error in parts per million and deterministic, seeded jitter models. Separate clock sources remain distinct even at equal nominal frequencies.
+
+Use integer timestamps with a project time quantum. Default to 1 ps. Represent rational periods by carrying fractional remainders between edges, or compute each edge from its absolute index. Avoid accumulating rounded periods. Reject configurations that collapse distinct edges of one clock into the same tick or overflow the time range. Store the quantization policy in the run manifest.
+
+### 5.2 Ordering at a timestamp
+
+The kernel must process simultaneous edges as a group. The following order defines the default sampling convention.
+
+1. Advance continuous states to the next event time using previously held drives. Split integration steps at input discontinuities and scheduled events.
+2. Apply scheduled external input changes, asynchronous resets and transaction completions due before sampling. Settle combinational paths. A transaction accepted on this edge can only affect a later sampling edge unless an explicit combinational bypass exists.
+3. Capture one common input and old-state image for every coincident clock edge. Evaluate clocked blocks against that image, staging register, memory and output changes.
+4. Commit all staged changes together. Settle combinational paths again, propagate converter outputs and enqueue generated events. Derived events at the same timestamp use subsequent zero-time iterations. Detect nonconvergence with an iteration bound and diagnostic.
+5. Publish settled observations, evaluate triggers and allow a pause. A request to step one named clock must also process every other event up to and including that edge.
+
+External drives at an exact sampling timestamp are visible before sampling. Two registers on coincident edges see each other's old values. Define reset precedence and RAM read-during-write behavior in each block. Use stable identifiers for otherwise equivalent event ties. Multiple effects that need arbitration must have an explicit policy.
+
+A crossing between unrelated clocks must use an explicit model such as a two-register synchronizer for a level, a handshake for a command, or a dual-clock FIFO for streams. Permit an explicitly marked raw crossing for fault experiments with a warning. Deterministic sampling does not establish freedom from metastability.
+
+### 5.3 Startup and control
+
+Allow independent power, clock, reset and readiness events. A board profile defines the power-on scenario. A typical sequence starts oscillators, waits for modeled PLL lock, completes virtual FPGA configuration, releases resets, starts the C application and enables outputs after initialization. Support processor-first startup, late devices, failed lock, timeouts and independent warm resets. Define whether each state element resets or retains its value. Record transitions in the event log.
+
+Each run supports initialize, pause, continue, stop, step by time or clock, run until a condition with a time limit, and restart. Live commands enter at a recorded event boundary. Structural edits require a new build. Runtime parameters declare when changes take effect.
+
+## 6. Digital hardware
+
+### 6.1 Hardware representation and language
+
+Lower graphical logic, Python hardware construction and supported Verilog into one typed representation. Preserve hierarchy, source locations, widths, signedness, constants, combinational dependencies, clock and reset domains, enables, storage and memory port rules. Compile a reusable evaluation schedule. Combinational logic must settle without dependence on diagram order.
+
+The R1 Verilog-2001 subset is deliberately small.
+
+- Modules, named port connections, constant parameters and statically resolved hierarchy.
+- Scalar and bounded packed vectors, signed and unsigned declarations, wires, registers, explicitly sized literals, selections and concatenation.
+- Continuous assignments, arithmetic, comparisons, bitwise logic, shifts and conditional expressions.
+- Fully assigned combinational `always @*` blocks with blocking assignments, `if` and `case`.
+- Single-clock edge-triggered blocks with nonblocking assignments and synchronous reset. Supply RAM, asynchronous-reset primitives and dual-clock FIFOs as built-ins first.
+
+Use two-state digital values initially. Require defined initial state or an explicit initialization policy. Reject unsupported X/Z values, implicit nets, inferred latches, user delays, multiple procedural drivers, ambiguous widths and unsupported syntax. For accepted expressions follow Verilog sizing and signedness. Reject unsupported cases instead of quietly changing their meaning. Define bit truncation and shifts independently of host C overflow. Verify the accepted subset with documented input/output vectors.
+
+Tag each hardware node with export capability and provenance. Simulation-only plugins and probes must be identifiable. Preserve enough information for eventual synthesizable Verilog generation for eligible subgraphs. R1 does not require an exporter.
+
+### 6.2 Standard blocks and budgets
+
+Start with registers, counters, muxes, adders, multipliers, shifts, comparators, delays, ROM/RAM, FIFOs, synchronizers, register banks, ADC/DAC interfaces, an NCO, I/Q mixing, a configurable FIR and PI control with saturation. Extend the library with CIC, IIR, CORDIC, FFT, DMA and serial peripherals as applications require.
+
+Every applicable block declares bit format, rounding, overflow, reset, latency, initiation interval, backpressure and parameterized cost. Distinguish pipeline latency from sustainable input rate. Verify resource sharing against the actual schedule and available memory ports.
+
+Track logic, registers, DSP modes and operand widths, RAM capacity and legal block shapes, PLLs, clock networks, pins and dedicated peripherals per device. Charge each physical instance once. Report hierarchical totals and distinguish exact virtual costs, estimates and unknowns. Never count unknown costs as zero. Track board-level constraints separately from fabric capacity.
+
+| Policy | Effect on a build |
+|---|---|
+| Unconstrained | Show known usage without enforcing capacity |
+| Advisory | Warn on excess or unknown costs and allow a run |
+| Strict | Reject excess, incompatible allocations or incomplete cost data |
+
+All policies enforce functional interface rules. A profile may model a real part approximately. Reports must label the assumptions and cannot certify physical fit or achievable clock frequency.
+
+**Worked budget test.** A 16-tap FIR with four one-product-per-cycle multipliers needs at least four cycles per output. At 100 MHz and 20 MS/s the budget is five cycles. Accept a four-cycle schedule only if data movement and accumulation also fit. One multiplier requires at least 16 cycles and cannot sustain that stream. A larger device alone does not change the chosen architecture.
+
+## 7. Processor and shared registers
+
+Compile C sources into a host library behind a small board support API. The processor owns its modeled address space, memory, timers, pending interrupts and reset state. A profile may describe an ARM-based board. R1 executes host instructions and assigns virtual time explicitly. It cannot infer ARM instruction timing, cache effects or binary compatibility.
+
+Use cooperative callbacks for startup, timer expiration, interrupt handling and transaction completion. A callback runs to completion in host time, then yields a request such as wait, read, write or halt. The scheduler advances virtual time and resumes the task with a result. Charge configured task costs and bus latencies. Execute an interrupt at the next allowed dispatch boundary according to priority and masks. A busy loop in imported C cannot advance simulated time. Provide adapters for existing functions and a watchdog that can terminate a stalled simulation worker.
+
+A minimal proposed C interface for an application task follows. The step number belongs to the instance. The next callback is dispatched after completion of the returned request.
+
+```c
+#include "jem.h"
+#include "controller_regs.h"
+
+typedef struct { unsigned step; } App;
+
+JemRequest supervisor(App *app, JemResult last) {
+    if (last.failed) return jem_halt(1);
+    switch (app->step++) {
+    case 0: return jem_write32(CTRL_SETPOINT, 12000u);
+    case 1: return jem_write32(CTRL_ENABLE, 1u);
+    case 2: return jem_read32(CTRL_STATUS);
+    default: return jem_halt((last.value & CTRL_FAULT_MASK) != 0u);
+    }
+}
+```
+
+Initialize the application state and first result to zero. Supply generated addresses and masks from a single register description shared by the C header, FPGA bank, CLI and browser. Each entry defines offset, width, bit fields, reset value, access permissions, units, fixed-point scaling, read/write effects and simultaneous hardware/software update priority.
+
+R1 uses a simple ordered memory-mapped transaction interface with configurable completion time, alignment, byte order, byte enables, address bounds and explicit errors. Distinguish a real bus read from a side-effect-free debugger peek. Support interrupt acknowledgement and write-one-to-clear fields. For multiword I/Q updates, allow shadow registers with an atomic commit strobe. A profile can later select a bus adapter with detailed AXI or Avalon handshakes.
+
+The future ARM execution engine must use the same address map, peripheral models and event interface. Instruction support, ABI, boot ROM fidelity and execution timing will need a separate target specification.
+
+## 8. Physical systems
+
+Permit environment-only experiments. Accept signal generators, algebraic functions, continuous state derivatives, discrete recurrences and event-driven models. Support real and complex quantities, explicit units, independent sample rates and held inputs. Include gain, sum, product, integrator, state space, transfer functions, saturation, noise, waveform generators and configurable delays.
+
+Provide fixed-step Euler and RK4 with a per-model maximum step. Support exact zero-order-hold updates for selected linear blocks. Numerical solvers may evaluate derivatives several times in a step. Keep derivatives pure and draw random disturbances only at defined sample events. Models declare discontinuities and direct feedthrough. R1 rejects implicit algebraic loops requiring a simultaneous solver.
+
+An ADC samples a defined physical range at a specified aperture, quantizes with a declared code format and rounding rule, clips and presents the result after a specified latency. A DAC updates after its latency and holds the output between updates. Allow gain, offset, noise and delay to be varied independently. Report clipping and missed samples.
+
+### Numerical verification
+
+Every solver must expose its step size, supported input interpolation and output sampling policy. Supply a scalar test with a known closed form and a separate discrete recurrence test. Run both through the same port and probe interfaces as user models. Record integration error separately from converter quantization and sample latency. The test in §11 uses normalized dimensionless state and time measured in seconds.
+
+## 9. User interfaces and automation
+
+### Browser
+
+Launch an optional local server. The start screen supports create, open, recent projects, profile editing and templates. The editor combines a component palette, hierarchical canvas, typed port wiring, parameter inspector, source view, build diagnostics and a synchronized trace cursor. Enable keyboard navigation, search by path, undo/redo, automatic layout, grouping and cross-probing between a signal, source location and trace.
+
+Show clock domains, conversion points, latency and resource use on demand. Highlight invalid connections at both endpoints and explain the required adapter. Expose build, run, pause, step, reset, breakpoints, register access, probes and experiment controls in each relevant workspace. All functional operations must work headlessly. Layout and presentation choices may remain client-specific.
+
+Bind only to loopback by default. Validate request origins and require a per-session secret for control. Opening or previewing a project must not execute imported scripts or compile native code. Make the trust boundary explicit before the first build or run of imported code. A separate worker protects the editor from crashes but does not sandbox user code.
+
+### CLI and Python
+
+Use `jem` as a provisional executable name. The following proposed session assumes a bundled template and a working directory containing the new project after `cd`.
+
+```sh
+jem new loopback-test --template loopback --board generic-soc
+cd loopback-test
+jem check --json
+jem build --policy strict
+jem resources --device fpga0 --json
+jem session start --seed 17
+jem probe add fpga0.output env0.return_data
+jem run --until fpga0.ready --timeout 1ms
+jem step --clock fpga0.clk --edges 100
+jem set env0.xor_mask 1
+jem run --duration 2ms
+jem trace export capture.csv
+jem session stop
+jem test --json
+```
+
+Provide equivalent project, device, component, wiring, parameter, source binding, layout, validation, build, session, probe, snapshot and test operations. Support noninteractive batch jobs and attaching to a named persistent session. Commands default to the sole local session and require a selector when ambiguous. Support bounded runs and cancellation. The browser can attach without taking exclusive ownership.
+
+The Python API should be usable from ordinary source files. The example assumes the named built-ins and a free-running clock starting with its first rising edge at 10 ns.
+
+```python
+from jem import Project
+
+p = Project.new("counter-test", target="unconstrained")
+p.add("clock", "clk", period="10ns", first_edge="10ns")
+p.add("counter", "count", width=8, initial=0)
+p.connect("clk.out", "count.clk")
+p.save()
+with p.build().session(seed=17) as sim:
+    sim.step(clock="clk", edges=4)
+    assert sim.peek("count.value") == 4
+```
+
+For `--json`, emit a single versioned object on stdout, keep human logs on stderr and return stable exit codes. Suggested codes are 0 success, 1 failed assertion, 2 invalid request/project, 3 build failure, 4 runtime failure and 5 timeout. Include component path, port, virtual time, source location and corrective detail where available.
+
+```json
+{
+  "schema": 1,
+  "ok": false,
+  "diagnostics": [{
+    "code": "E_CLOCK_CROSSING",
+    "from": "fpga_a.valid",
+    "to": "fpga_b.capture",
+    "message": "Declare a handshake or asynchronous FIFO between clk_a and clk_b."
+  }]
+}
+```
+
+## 10. Instruments, tests and reproducibility
+
+A probe observes without changing model behavior. A modeled instrument has ordinary ports, sampling, bandwidth and loading. Keep these distinct in both interfaces. R1 must provide a triggered time-domain viewer, logic traces, register and memory inspection, event logs, I/Q plots, spectrum analysis and resource reports. Build frequency-response measurements from scripted excitation and capture. Share traces and calculations with CLI exports. Record units, sample times, decimation, window and normalization with measurement results.
+
+Support breakpoints on conditions and edges, scheduled disturbances, seeded fault injection, parameter sweeps and assertions with absolute/relative tolerances and time windows. Allow fixed-capacity pre-trigger buffers. Capture the first failure, its virtual time and a reproducible command. A failed assertion must cause a nonzero batch exit.
+
+Every run saves a manifest containing model and source hashes, pinned profiles, build settings, compiler and runtime versions, initial conditions, solver choices, clocks, seed, external commands with timestamps and result paths. Assign reproducible independent random streams by stable instance ID. Replay uses recorded input events in virtual time. Require identical digital results for deterministic models on the same build and host. Cross-host floating-point comparisons use recorded tolerances. Flag uncontrolled wall-clock, file or network inputs as outside deterministic replay.
+
+A project save persists design intent. A snapshot additionally captures kernel time, pending events, clock phases and fractional remainders, RAM, registers, solver state, random generators, task state and component-private state. Snapshot only at settled boundaries. Require matching builds and state schemas. Refuse incomplete snapshots with a list of incompatible components and offer restart plus replay when possible.
+
+## 11. Acceptance tests
+
+Treat these as executable test requirements. Fixtures are synthetic. The numerical settings below are proposed regression values and carry no claim about a commercial FPGA.
+
+| ID | Experiment | Required observation |
+|---|---|---|
+| A01 | Build and run the reference suite offline on a clean host with the baseline dependencies. | No third-party Python packages, vendor tools, browser or web service required for the headless run. |
+| A02 | Create the same counter in the browser, CLI, Python and restricted Verilog. Reload and step four rising edges. | The three construction clients agree on canonical structure for equivalent edits. All four paths produce 1, 2, 3, 4. Layout changes leave traces unchanged. |
+| A03 | Generate four channels in Python, edit a parameter graphically, detach one channel and save a portable copy. | The generator source remains intact. Reopening in a new directory preserves the detached channel, other instances and pinned targets. |
+| A04 | Connect incompatible widths, voltage to a digital input, and unrelated clocks without an adapter. | Diagnostics identify each endpoint. Explicit conversion and crossing blocks resolve the errors. A legal processor-to-environment link needs no FPGA intermediary. |
+| A05 | Two 8-bit registers initialized to 3 and 9 exchange values on the same edge. Reverse instance creation order. | Both orders yield 9 and 3 after one edge, then 3 and 9. A combinational cycle fails with a path. |
+| A06 | Run two FPGAs at 100 and 125 MHz, first rising edge one period after zero. Stop at 40 ns inclusive. | Counts are 4 and 5. At the coincident edge both sample old state. Reset one device and verify that the other clock continues unchanged. |
+| A07 | Run a 3 MHz clock for 1 ms with 1 ps resolution and first edge at one period. | Exactly 3,000 rising edges. The final edge is at 1 ms and no edge drifts by more than one tick. |
+| A08 | Apply a strict budget of four multipliers to the FIR case in §6. Retarget to three. | A feasible four-multiplier schedule passes on the first target and fails capacity on the second. A one-multiplier schedule fails throughput on both. Unknown cost fails strict mode. |
+| A09 | Boot native C, perform timed MMIO, update a shadow I/Q pair, trigger an interrupt and inspect a read-to-clear register. | No partially updated pair is visible. A probe preserves the flag, a bus read clears it, and a failed-lock scenario reports a bounded timeout. |
+| A10 | Integrate dx/dt = 1000(1 − x) from x(0) = 0 for 1 ms with time in seconds. | The output equals 1 − exp(−1) within 1e−9 for the exact update. RK4 at 10 µs steps agrees within 1e−8. |
+| A11 | Save a snapshot mid-run, continue, restore and repeat with the same faults. | Digital traces and event order match. A nonserializable component prevents snapshot creation with an actionable error. |
+| A12 | Submit an unsupported HDL construct, an invalid register access, an intentionally failing assertion and an unfulfilled wait. | Each fails for its own reason with structured diagnostics and a nonzero exit. No silent fallback, hang or false success. |
+
+### A13. End-to-end loopback
+
+Use one generic SoC with a native C application, an FPGA counter and a separately imported Python environment block. The template names the instances `cpu0`, `fpga0` and `env0`. The environment returns the outgoing byte XOR a runtime mask through typed 8-bit ports. The digital path has one capture register. The mask defaults to zero.
+
+1. Boot the board with the counter and capture register reset to zero. Have C configure an increment of one, then enable counting through the mapped registers. Assert the ready flag when the enable write takes effect.
+2. Count from the first enabled rising edge. At each edge the capture register samples the pre-edge output after the XOR operation. After four edges the settled output bytes must be 1, 2, 3, 4 and the captured bytes 0, 1, 2, 3.
+3. Pause after edge four. Set the mask to 1 and resume. On edge five the capture must be 5. After edge 256 the output must wrap to 0. Have C disable counting and freeze capture in a single transaction. Read back the held byte and compare it against the trace at the freeze boundary.
+4. Save the project, reopen it from another directory, and replay the same scripted change. Compare the digital traces and recorded transaction order. Insert an extra register in the return path as a negative test. The original latency assertion must fail.
+
+The template also supports the longer interactive command sequence in §9. In that scenario the mask changes after 100 stepped edges. Record the actual change timestamp in both runs.
+
+## 12. Implementation sequence
+
+| Milestone | Working result | Exit evidence |
+|---|---|---|
+| M1 — Executable graph | C scheduler, JSON model, Python and CLI construction, clocks, registers and probes | Counter, swap, clock and invalid graph tests |
+| M2 — First integrated run | Native C supervisor, timed register bank, digital loopback and independent numerical tests | Boot log, analytic solver check and reproducible headless trace |
+| M3 — Browser authoring | Shared project commands, editable hierarchy, source bindings, save/reopen and live traces | Rebuild M2 graphically and compare traces with the CLI run |
+| M4 — Configurable hardware | Profile editor, retargeting, resource accounting, Verilog front end and library expansion | HDL counter, arithmetic vectors, FIR budgets and rejected unsupported input |
+| M5 — Multi-device validation | Independent devices, crossing blocks, converters, advanced probes, sweeps, replay and snapshots | All A01–A13 tests, offline installation check and benchmark report |
+
+Keep the loopback and independent numerical tests running throughout development. No milestone depends on ARM binary execution or HDL export. Preserve the processor transaction interface and the hardware representation so each can be added independently.
