@@ -1,4 +1,4 @@
-# Implementation status — v0.8.4
+# Implementation status — v0.8.5
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -33,7 +33,7 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
 
-## Corrections since v0.8.4
+## v0.8.5 corrections
 
 - Widen Verilog concatenation operands before shifting. Apply synchronous
   reset on each storage port's clock. Keep the final ambiguous SPI sample

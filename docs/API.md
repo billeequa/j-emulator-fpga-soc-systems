@@ -1,4 +1,4 @@
-# Practical API notes (v0.8.4)
+# Practical API notes (v0.8.5)
 
 ## Graph and HDL
 

@@ -1,4 +1,4 @@
-# Virtual instruments and streamed acquisition (v0.8.4)
+# Virtual instruments and streamed acquisition (v0.8.5)
 
 The same typed observations serve CLI, browser, local TCP and Python. Analysis
 does not change a completed capture or advance virtual time. Instrument
