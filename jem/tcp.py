@@ -172,7 +172,7 @@ def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
         if action=="until":return sim.until(args["condition"],args["duration"],watch=args.get("watch",[]),history=args.get("history",100),max_events=args.get("max_events",100000))
         if action=="state_inspect":return sim.inspect_state(args["signal"],args.get("offset",0),args.get("limit",32))
         if action=="history":return sim.transaction_history(args.get("limit",100),args.get("offset",0),args.get("issuer"),args.get("bus"))
-        if action=="state":return sim.state()
+        if action=="state":return {"time_ps":sim.time_ps,"execution":sim.last_run,"build":sim.build_report} if args.get("compact") else sim.state()
         if action=="peek":return {"time_ps":sim.time_ps,"values":{name:sim.peek(name) for name in args["signals"]}}
         if action=="set":sim.set(args["signal"],args["value"]);return sim.state()
         if action=="measure":
@@ -181,10 +181,10 @@ def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
             result["execution"]=sim.last_run
             return result
         if action=="run":
-            trace=sim.run(args.get("duration","100ns"),args.get("probes"),sample_period=args.get("sample_period"),trace=args.get("trace",True),max_events=args.get("max_events",100000),max_samples=args.get("max_samples",10001),profile=args.get("profile_callbacks",False))
-            if args.get("compact"):return {"samples":len(trace),"time_ps":sim.time_ps,"execution":sim.last_run}
+            trace=sim.run(args.get("duration","100ns"),args.get("probes"),sample_period=args.get("sample_period"),trace=args.get("trace",True),max_events=args.get("max_events",100000),max_samples=args.get("max_samples",10001),profile=args.get("profile_callbacks",False),profile_native=args.get("profile_native",False),engine=args.get("engine","auto"))
+            if args.get("compact"):return {"samples":len(trace),"time_ps":sim.time_ps,"execution":sim.last_run,"build":sim.build_report}
             return {"final":sim.state(),"trace":trace,"execution":sim.last_run}
-        if action=="step":return {"final":sim.step(args["clock"],args.get("edges",1)),"execution":sim.last_run}
+        if action=="step":return {"final":sim.step(args["clock"],args.get("edges",1),engine=args.get("engine","auto"),profile_native=args.get("profile_native",False)),"execution":sim.last_run}
         if action=="registers":return {"registers":sim.registers(),"transactions":sim.transactions()}
         if action=="transact":return sim.transact(args["bus"],args["op"],args["address"],args.get("value",0))
         if action=="plot":

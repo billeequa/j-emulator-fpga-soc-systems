@@ -6,6 +6,7 @@
 #include <math.h>
 #include <limits.h>
 #include <float.h>
+#include <time.h>
 _Static_assert(sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024, "binary64 required");
 enum { CONST, CLOCK, COUNTER, REG, ADD, XOR, AND, OR, NOT, MUL, CALLBACK,
        CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B, MUX, EQ, LT, SLICE, CONCAT, ZERO_EXT, SIGN_EXT, ACCUM, MAC, SHIFT_REG, SYNC, ROM, PWM, EDGE, POWER_RESET, REAL_MUL, REAL_SUB, LINEAR_STATE, ODE, EXPR, FIR, SIGNED_LT, STATE_SPACE, STATE_VIEW, GENERATOR, WAVEFORM, MODULATOR, NOISE, REAL_DELAY, REAL_FIR, SAMPLED_ADC, SAMPLED_DAC, REAL_CLIP, REAL_SIN, REAL_COS, REAL_HYPOT, REAL_ATAN2, IQ_MULTIPLY, IQ_ROTATE, IQ_CONJUGATE, IQ_POLAR, IQ_CARTESIAN, RF_VIEW, TCP_EDGE, TCP_VIEW, REAL_IIR, FIXED, FIXED_VIEW, STREAM, STREAM_VIEW };
@@ -27,6 +28,7 @@ typedef struct {
     int reset, enable, clk2;
 } Node;
 #include "storage.c"
+typedef struct {uint64_t calls,samples,wall_ns;} Profile;
 typedef struct {
     size_t n;
     Node *nodes;
@@ -40,6 +42,7 @@ typedef struct {
     size_t *order;
     size_t count;
     Storage *storage;
+    Profile *profile;
 } Sim;
 static double real(uint64_t u) { double d; memcpy(&d,&u,8); return d; }
 static uint64_t bits(double d) { uint64_t u; memcpy(&u,&d,8); return u; }
@@ -121,6 +124,7 @@ static uint64_t compute(Sim *s,size_t i) {
         default: return old;
     }
 }
+#include "profile.c"
 static void mark(Sim *s,size_t i) {
     for(size_t k=s->offsets[i];k<s->offsets[i+1];k++)s->dirty[s->dependents[k]]=1;
 }
@@ -140,7 +144,7 @@ static void settle(Sim *s) {
         /* Imported algebraic models can depend on virtual time. */
         if(!s->incremental||s->dirty[i]||kind==CALLBACK||kind==REAL_CALLBACK||kind==GENERATOR||kind==WAVEFORM){
             s->dirty[i]=0;
-            update(s,i,checked(s,i,compute(s,i)&s->nodes[i].mask));
+            update(s,i,checked(s,i,evaluate(s,i)&s->nodes[i].mask));
         }
     }
 }
@@ -149,7 +153,7 @@ void jem_free(Sim *s) {
     if(s->storage){for(size_t i=0;i<s->n;i++)free(s->storage[i].words);free(s->storage);}
     free(s->nodes); free(s->v); free(s->staged); free(s->next);
     free(s->rise);free(s->dirty);free(s->timed);free(s->clocked);free(s->models);
-    free(s->offsets);free(s->dependents);free(s->order); free(s);
+    free(s->offsets);free(s->dependents);free(s->order);free(s->profile);free(s);
 }
 Sim *jem_create(const Node *nodes,size_t n,const size_t *order,size_t count,const size_t *offsets,const size_t *dependents) {
     Sim *s=calloc(1,sizeof *s);
@@ -206,11 +210,10 @@ uint64_t jem_next(Sim *s) {
     return t;
 }
 /* Sample all rising-edge blocks against old register values; commit together. */
-int jem_step(Sim *s,uint64_t limit) {
+static int step_at(Sim *s,uint64_t limit,uint64_t t) {
     if(limit<s->time) return -1;
-    uint64_t t=jem_next(s);
     if(t==UINT64_MAX||t>limit) { s->time=limit; settle(s); return 0; }
-    s->time=t;
+    s->time=t;int any_rise=0;
     for(size_t k=0;k<s->timed_count;k++){
         size_t i=s->timed[k];s->rise[i]=0;
         if(s->next[i]!=t)continue;
@@ -222,7 +225,7 @@ int jem_step(Sim *s,uint64_t limit) {
         }
         update(s,i,s->v[i]^1);
         if(n->kind==POWER_RESET){s->next[i]=UINT64_MAX;continue;}
-        s->rise[i]=(unsigned char)s->v[i];
+        s->rise[i]=(unsigned char)s->v[i];any_rise|=s->rise[i];
         uint64_t d=n->half,rem=n->half_rem,*carry=&s->storage[i].aux;
         /* Maintain the exact fractional remainder without overflowing addition. */
         if(rem && *carry>=n->half_den-rem){*carry-=n->half_den-rem;d++;}
@@ -235,26 +238,27 @@ int jem_step(Sim *s,uint64_t limit) {
         }
     }
     settle(s);
-    for(size_t k=0;k<s->clocked_count;k++){
+    if(any_rise)for(size_t k=0;k<s->clocked_count;k++){
         size_t i=s->clocked[k];Node *n=&s->nodes[i];
         if(fires(s,n)){
-            s->staged[i]=checked(s,i,compute(s,i)&n->mask);
+            s->staged[i]=checked(s,i,evaluate(s,i)&n->mask);
             /* These have observable storage beyond the primary output. */
             if(n->kind==FIFO||n->kind==STATE_SPACE||n->kind==SAMPLED_ADC||n->kind==TCP_EDGE)mark(s,i);
         }
     }
-    for(size_t k=0;k<s->clocked_count;k++){
+    if(any_rise)for(size_t k=0;k<s->clocked_count;k++){
         size_t i=s->clocked[k];
         if(fires(s,&s->nodes[i]))update(s,i,s->staged[i]);
     }
     settle(s);
     /* Sample the settled drives for the next numerical interval. */
-    for(size_t k=0;k<s->model_count;k++){
+    if(any_rise)for(size_t k=0;k<s->model_count;k++){
         size_t i=s->models[k];
         if(s->rise[s->nodes[i].clk])acquire(s,i);
     }
     return 1;
 }
+int jem_step(Sim *s,uint64_t limit){return step_at(s,limit,jem_next(s));}
 int jem_set(Sim *s,size_t i,uint64_t v) {
     int k=s->nodes[i].kind;
     if(k!=CONST && k!=REAL_CONST) return -1;

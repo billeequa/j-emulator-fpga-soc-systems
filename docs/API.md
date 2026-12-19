@@ -1,4 +1,4 @@
-# Practical API notes (v0.8.1)
+# Practical API notes (v0.8.3)
 
 ## Graph and HDL
 
@@ -133,7 +133,7 @@ with Project.load("examples/mmio").build(trust=True) as s:
     print(s.transact("control_bus", "read", 0x1000))
 ```
 
-Each CLI invocation starts from reset; Python and the browser service maintain a running instance. Do not dereference modeled addresses as host pointers. Execute only trusted source; models are not sandboxed. Combinational callbacks may be called repeatedly at the same timestamp and must be pure.
+Each ordinary CLI invocation starts from reset unless run --restore is used; Python and the browser service maintain a running instance. Do not dereference modeled addresses as host pointers. Execute only trusted source; models are not sandboxed. Combinational callbacks may be called repeatedly at the same timestamp and must be pure.
 
 ## Dynamical systems
 
@@ -159,9 +159,9 @@ with Project.load("examples/digital").build() as s:
     sparse = s.run("1us", ["count"], sample_period="100ns")
 ```
 
-- `auto` (default) batches eligible graphs in C; `native` requires that path; `reference` uses Python event coordination and recomputes all combinational nodes. A Python callback, processor MMIO task or pending host bus event requires the reference path. Both paths share the same native arithmetic and solver implementations; comparing them checks scheduling and optimization equivalence, not independent mathematical correctness.
-- With no `sample_period`, traces contain the initial state and each event (including the final endpoint). Uniform sampling observes initial state, the requested grid and final endpoint, while processing intervening edges. `trace=False` omits trace allocation. A C batch collects raw trace values before converting them to Python rows. Source imports remain separate files; only the bundled kernel and generated stateless expression code are cached in-process.
-- `max_events` bounds advancement operations (including final or observation boundaries); `max_samples` and a 2-million-cell trace cap bound trace allocation. Limits fail explicitly rather than silently dropping observations. `last_run` reports engine selection, fallback reason, virtual time, elapsed wall time, event/edge/sample counts and termination. CLI exposes the same controls. Edge count is reported for explicit clock stepping.
+- `auto` (default) batches eligible graphs in C; `native` requires that path; `reference` uses Python event coordination and recomputes all combinational nodes. Clocked Python/TCP callbacks, processor MMIO tasks and pending host bus events select hybrid execution: native batches stop before the complete coincident host timestamp. Algebraic Python callbacks remain reference. Explicit hybrid rejects such callbacks. All engines share native arithmetic and solver implementations; comparing them checks scheduling and optimization equivalence, not independent mathematical correctness. See [performance](PERFORMANCE.md).
+- With no `sample_period`, traces contain the initial state and each event (including the final endpoint). Uniform sampling observes initial state, the requested grid and final endpoint, while processing intervening edges. `trace=False` omits trace allocation. A C batch collects raw trace values before converting them to Python rows. Source imports remain separate files; only the bundled kernel and generated stateless expressions share loaded native handles. The private disk build cache also reuses compiled user C binaries, loading them into separate instance-local temporary images.
+- `max_events` bounds advancement operations (including final or observation boundaries); `max_samples` and a 2-million-cell trace cap bound trace allocation. Limits fail explicitly rather than silently dropping observations. `last_run` reports engine selection, fallback reason, virtual time, elapsed wall time, event/edge/sample counts, native/host event counts and termination. CLI exposes the same controls. Edge count is reported for explicit clock stepping.
 - The current scheduler scans compact timed-source and clocked-node arrays and uses dependency-dirty combinational settling. It is not a priority queue or a compiled multirate reduction.
 
 ## Numerical verification
@@ -217,3 +217,19 @@ See [streaming IP](STREAMING.md) for ready/valid timing, resource sharing, clock
 ## Agent interfaces (v0.8.1)
 
 See [the agent guide](AGENT_GUIDE.md) or run `python -m jem agent-guide --commands`. Batch construction, targeted IP/schema and graph queries, preflight diagnostics, scalar measurements, fingerprint/diff, and a shared local browser/CLI session use the same project and simulator operations. Legacy single mutation response shapes remain compatible; the new batch returns compact changes by default.
+
+
+## Run-state APIs (v0.8.2–0.8.3)
+
+`Project.build(record=True, trust=True)` starts a bounded recording; use
+`sim.save_record(path)` and `python -m jem replay PROJECT FILE --trust`.
+`sim.save_checkpoint(path)` and `sim.restore_checkpoint(path)` require a
+normal instance with supported model state contracts. For live session restore
+the backend builds a fresh instance before replacing the old one.
+`sim.until(condition, duration, watch=[...], history=100)` runs to a settled
+condition; `sim.inspect_state(signal, offset=0, limit=32)` and
+`sim.transaction_history(...)` give bounded side-effect-free readbacks.
+See [reproducibility](REPRODUCIBILITY.md).
+`sim.run(..., engine="hybrid", profile_native=True)` profiles opt-in exact
+evaluation counts and sampled compute time by node/domain. Build statistics
+are in `sim.build_report`; `last_run` reports native and host event counts.

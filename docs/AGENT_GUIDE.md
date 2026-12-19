@@ -1,4 +1,4 @@
-# J-Emulator agent guide (v0.8.2)
+# J-Emulator agent guide (v0.8.3)
 
 This is the entry point for CLI agents developing a saved project. Run `python -m jem agent-guide --text` for this document; `python -m jem agent-guide --commands` adds live CLI usage and flags in JSON. `python -m jem --version` identifies the installed release. No proprietary simulators or third-party packages are needed.
 
@@ -15,7 +15,7 @@ This is the entry point for CLI agents developing a saved project. Run `python -
 | `runs/` | Generated capture and service logs; not authored source. |
 | `jem/project.py`, `graph.py`, `hierarchy.py`, `wiring.py` | Shared project API and final authoritative graph elaboration, flattening and validation. |
 | `jem/ip.py`, `metadata.py`, `fixed.py`, `stream.py`, `rf.py` | IP configuration, discoverable parameter descriptions and typed port/timing metadata. |
-| `jem/kernel.c`, native C modules, `sim.py`, `execution.py` | Deterministic event kernel, native execution, C/Python callbacks and bounded observations. |
+| `jem/kernel.c`, native C modules, `sim.py`, `execution.py`, `build.py` | Deterministic event kernel, native/hybrid execution, C/Python callbacks, bounded observations and content-addressed C builds. |
 | `jem/repro.py`, `checkpoint.c`, `debug.py` | Checkpoint/replay contracts, run manifests and bounded debugger. |
 | `jem/agent_edit.py`, `agent_graph.py`, `measurement.py` | Transactional project editing, targeted graph queries, diagnostics and sampled verification. |
 | `jem/cli.py`, `webserver.py`, `session.py`, `tcp.py` | CLI, browser and external control interfaces; same project/kernel functions. |
@@ -103,13 +103,23 @@ Accepted operations:
 | `retarget --dry-run` | Before/after target, fit, conflicts and report; no saved mutation. |
 | `header` | Generated C register header path. |
 | `registers`, `transact` | Address, access, width, current value, timestamp and timed transaction status/log; transaction status 0 is successful. |
-| `run --duration 10us --probe X --sample-period 100ns` | Final state, sample count, time-indexed trace and execution report. `--clock CLK --edges N` steps clock edges instead. `--csv FILE` saves traces; `--no-trace` avoids allocation; `--profile-callbacks` reports host callback time/calls by node (not C kernel profiling). |
+| `run --duration 10us --probe X --sample-period 100ns` | Final state, sample count, time-indexed trace and execution report. `--clock CLK --edges N` steps clock edges instead. `--csv FILE` saves traces; `--no-trace` avoids allocation; `--profile-callbacks` reports host callback time/calls; `--profile-native` adds exact evaluation counts and sampled compute timings by node/domain. |
 | `capture`, `spectrum`, `plot` | Trigger capture, spectral bins, mathematical instrument plots/measurements. Saved definitions allow later reanalysis from `--trace-file`. |
 | `verify PROJECT REFERENCE` | Passed comparisons, failures, observed values, metrics, project/reference/direct-source identities. |
 | `experiment PROJECT DEFINITION` | Sweep cases, timed checks and comparison metrics. |
-| `accuracy`, `benchmark` | Independent analytic convergence tests, correctness, synthetic throughput and memory measurements. |
+| `accuracy`, `benchmark`, `benchmark-mixed` | Independent analytic convergence tests, correctness, synthetic throughput and memory measurements. |
 
-Execution report: `engine`, `requested_engine`, `fallback_reasons`, start/end virtual time, events, samples, wall_seconds, termination, budgets. Native-batched simulation remains limited to eligible graph workloads. TCP/Python callbacks and timed processor transactions use the reference engine. Maximum events/samples are intentional safety limits; use sparse observations and bounded captures.
+Execution report: `engine`, `requested_engine`, `fallback_reasons` (may
+describe hybrid synchronization), start/end virtual time, events,
+native_events, host_events, native_batches, host_boundaries, samples,
+wall_seconds, termination and budgets. `--engine auto` chooses native,
+hybrid or reference. Hybrid processes native cycles between exclusive host
+barriers; algebraic host callbacks remain reference. Explicit native/hybrid
+reject ineligible graphs. Session and TCP run/step accept engine and
+profile_native; duration runs also accept profile_callbacks. Build readback
+includes per-library cache outcome and build timing; see [PERFORMANCE.md](PERFORMANCE.md).
+Profile native timing is sampled compute time, not total elapsed time.
+Maximum events/samples remain intentional safety limits.
 
 ### Measurements without trace payloads
 
@@ -174,4 +184,4 @@ instance into the session only on success.
 
 ## Boundaries
 
-v0.8.2 improves reproducibility, not the scope of the supported HDL or physics. Full ARM emulation, compiled multirate reductions, general live distributed checkpoints, unbounded streaming trace storage, per-native-node performance sampling and placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.
+v0.8.3 improves mixed-domain performance, not the scope of supported HDL or physics. Full ARM emulation, compiled multirate reductions, general live distributed checkpoints, unbounded streaming trace storage, placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.

@@ -19,12 +19,12 @@ schema 1, kind, payload, and an SHA-256 corruption check; file replacement is
 atomic. They are limited to 64 MiB; checkpoint arrays contain explicit native
 words, not raw pointers or a pickle. Engine version and source hashes, project
 revision and authored-file hashes, policy, host OS/architecture/Python/byte
-order and compiler command are pinned. A changed identity is rejected.
+order and compiler command/version identity are pinned. A changed identity is rejected.
 This is deliberately same-build/host replay, not a portable archival format.
-Compiler command is not a cryptographic identity of the compiler binary;
+Compiler identity is not a cryptographic identity of every toolchain binary;
 untracked dependencies and external programs are not captured. Manifests
 include configured initial conditions, explicit seed parameters, actual clock
-and solver settings, command settings, transaction counts and final state hash.
+and solver settings, command settings, transaction counts, build-cache report and final state hash.
 Default seeds remain part of the pinned engine and node identity.
 
 ## Checkpoint contract

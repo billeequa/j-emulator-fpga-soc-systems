@@ -26,13 +26,14 @@ def digest(value):
 def identity(project,policy=None):
     from .agent_graph import fingerprint
     from . import __version__
+    from .build import compiler_identity
     root=Path(__file__).parent
     sources={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
              for p in sorted(root.rglob("*")) if p.is_file() and p.suffix in (".py",".c",".h")}
     return {"schema":1,"version":__version__,"project":fingerprint(project),
             "engine_sha256":digest(sources),"policy":policy or project.data.get("policy","advisory"),
             "host":{"machine":platform.machine(),"system":platform.system(),"python":platform.python_version(),
-                    "byteorder":sys.byteorder,"cc":os.environ.get("CC","cc")},
+                    "byteorder":sys.byteorder,"cc":os.environ.get("CC","cc"),"compiler_sha256":compiler_identity()},
             "time_unit":"ps","real_format":"binary64"}
 
 def require_identity(expected,actual):
@@ -199,6 +200,6 @@ def manifest(sim,configuration=None):
             "clocks":sim.report["clocks"],"solvers":sim.report["solvers"],
             "initial_conditions":{n["id"]:n["initial"] for n in sim.nodes},
             "seed_parameters":{n["id"]:{k:v for k,v in n["params"].items() if "seed" in k} for n in sim.nodes if any("seed" in k for k in n["params"])},
-            "time_ps":sim.time_ps,"execution":sim.last_run,"state_sha256":state_digest(sim),
+            "time_ps":sim.time_ps,"execution":sim.last_run,"build":sim.build_report,"state_sha256":state_digest(sim),
             "transactions":{"count":len(sim.bus.log),"dropped":sim.bus.dropped},
             "scope":"authored sources, configured initial conditions/seeds, execution and native/task/bus state; not hidden model globals or external dependencies"}

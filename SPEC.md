@@ -405,7 +405,7 @@ Provide manufacturer-source-linked, revisioned device profiles and custom profil
 
 Treat the versioned CLI and common project APIs as first-class authoring interfaces. Provide an in-repository, CLI-readable guide to internal layers, operations, typed endpoints, units, errors and readback contracts. Discover block parameter schemas and actual configured port/timing metadata without examining implementation code. Keep source files in their language workspaces; batch graph mutations, validate their final result, make revision checks explicit and publish one saved manifest. Provide nonmutating previews, structured local diagnostics including offered/expected types, and concise mutation results. Report unsupported/elaboration failures explicitly; do not silently cast or wire signals.
 
-Support bounded graph queries, public aliases, consumer and dependency inspection, device resources and clock domains, deterministic graphical layouts, diffs and authored source identities. Keep simulation measurements, comparisons and assertions near the simulator; expose counts, windows, time/error limits, pass/fail and execution diagnostics without requiring raw trace transfer. Preserve bounded trace export and allow reproducible reanalysis. A local shared session should let GUI and CLI act on the same running state, and optionally manage explicitly trusted independent model processes. Keep these facilities dependency-free and separate from future native scheduling optimization, checkpoint/replay and validated multirate reductions. Distinguish sampled results from continuous guarantees and ensure numerical tests accompany new behavior.
+Support bounded graph queries, public aliases, consumer and dependency inspection, device resources and clock domains, deterministic graphical layouts, diffs and authored source identities. Keep simulation measurements, comparisons and assertions near the simulator; expose counts, windows, time/error limits, pass/fail and execution diagnostics without requiring raw trace transfer. Preserve bounded trace export and allow reproducible reanalysis. A local shared session should let GUI and CLI act on the same running state, and optionally manage explicitly trusted independent model processes. Keep these facilities dependency-free and separate from native scheduling optimization (§18), checkpoint/replay (§17) and future validated multirate reductions. Distinguish sampled results from continuous guarantees and ensure numerical tests accompany new behavior.
 
 
 ## 17. Reproducible execution and debugging
@@ -432,3 +432,30 @@ generated run artifacts outside authored sources; do not make instrumentation
 silently change the execution model. Explicitly document trusted artifact and
 state contracts and retention limits. Maintain independent numerical and
 mixed-domain regressions including restored-vs-uninterrupted traces.
+
+
+## 18. Cycle-preserving mixed-domain performance
+
+Batch all eligible native events between consequential host synchronization
+boundaries, including timed bus completions and rising clocks of host
+callbacks. Stop before a coincident boundary; complete pending transactions
+before sampling and commit the whole edge group according to §5.2. Do not
+invent extra time events or skip falling edges, numerical updates or required
+observations. Algebraic time-dependent host models can require reference
+execution at every settle. Retain an explicit full-settle reference engine.
+Report native/host event counts, boundaries, limits and wall time, and test
+exact trace/state equivalence including clocks, bus ordering, fault times and
+sparse observations.
+
+Provide opt-in profiling of evaluation counts and sampled compute timing by
+component and clock-domain grouping, separately from host callback diagnostics;
+do not claim precise scheduler time from sampled compute measurements.
+Cache C translation units based on source/includes and compiler settings in a
+bounded private cache; only immutable engine/generated code may share loaded
+handles. Mutable imported model instances must have independent private
+state even when their compiled binaries are identical. Bypass the cache on
+request and rebuild invalid artifacts. This optimization remains C11/Python
+standard-library/browser only; no external simulation framework. Benchmark
+both slow-host and comparable-rate mixed systems with reference accuracy and
+memory reporting before claiming a speedup. Multirate reductions (§5.4)
+remain a separate future objective.

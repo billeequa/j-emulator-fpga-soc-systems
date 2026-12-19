@@ -38,7 +38,7 @@ def until(sim,condition,duration,watch,history,max_events):
     append(last);hit=op in OPS and match(prior,prior)
     with Execution(sim,"reference",max_events,"condition") as e:
         while not hit and sim.time_ps<end:
-            e.remaining();e.report["events"]+=1;sim._advance(end)
+            e.host_step(end)
             row=probes.row(sim)
             hit=match(prior,row[name]);prior=row[name]
             changes={k:v for k,v in row.items() if k!="time_ps" and v!=last[k]}

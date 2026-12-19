@@ -190,7 +190,7 @@ class Workspace:
             if action=="history":
                 return self.sim.transaction_history(body.get("limit",100),body.get("offset",0),body.get("issuer"),body.get("bus"))
             if action=="peek":return {"time_ps":self.sim.time_ps,"values":{n:self.sim.peek(n) for n in body["signals"]}}
-            if action=="state":return self.sim.state() if not body.get("compact") else {"time_ps":self.sim.time_ps,"execution":self.sim.last_run}
+            if action=="state":return self.sim.state() if not body.get("compact") else {"time_ps":self.sim.time_ps,"execution":self.sim.last_run,"build":self.sim.build_report}
             if action=="measure":
                 from .measurement import acquire
                 self.trace,result=acquire(self.sim,body["definition"],duration=body.get("duration"),sample_period=body.get("sample_period"),max_events=min(body.get("max_events",100000),1000000))
@@ -220,12 +220,12 @@ class Workspace:
             if action=="transact":
                 result=self.sim.transact(body["bus"],body["op"],body["address"],body.get("value",0))
                 return {"result":result,"registers":self.sim.registers(),"final":self.sim.state()}
-            if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1)),"execution":self.sim.last_run}
+            if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1),engine=body.get("engine","auto"),profile_native=body.get("profile_native",False)),"execution":self.sim.last_run}
             if action=="set":
                 self.sim.set(body["id"],body["value"]); return {"final":self.sim.state()}
-            trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False),profile=body.get("profile_callbacks",False))
+            trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False),profile=body.get("profile_callbacks",False),profile_native=body.get("profile_native",False),engine=body.get("engine","auto"))
             self.trace=trace
-            if body.get("compact"):return {"samples":len(trace),"time_ps":self.sim.time_ps,"execution":self.sim.last_run}
+            if body.get("compact"):return {"samples":len(trace),"time_ps":self.sim.time_ps,"execution":self.sim.last_run,"build":self.sim.build_report}
             return {"trace":trace,"final":self.sim.state(),"execution":self.sim.last_run}
         raise ValidationError("Unknown action")
 def serve(path,port=8765,*,trust=False):

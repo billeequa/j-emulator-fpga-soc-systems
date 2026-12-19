@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.8.2 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.8.3 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -106,7 +106,15 @@ python3 -m jem verify examples/extended examples/extended/experiments/reference.
 python3 -m jem benchmark --cycles 50000 --repeats 3
 ```
 
-The default engine automatically batches eligible events in C; `--engine reference` uses host-coordinated, full-settle execution for comparison. No modeled clock cycles are skipped. Python and timed processor transaction callbacks use the reference path. Every run reports its selected engine, event/sample counts, limits, wall time and virtual time. Clocks support fractional periods and rational frequencies without cumulative rounding drift.
+The default engine batches eligible events in C, including hybrid execution
+between clocked Python/TCP/processor callbacks and MMIO completions.
+Algebraic host callbacks still use the full-settle reference path.
+No required modeled events are skipped. Use `--engine reference` to compare,
+`--profile-native` for evaluation counts and sampled component timing, and
+`python -m jem benchmark-mixed` for mixed-domain performance. A private
+content-addressed C cache reuses unchanged builds while keeping mutable model
+instances isolated. See [performance and cache contracts](docs/PERFORMANCE.md).
+Clocks support fractional periods without cumulative rounding drift.
 
 Numerical tests compare against independent analytic solutions and check convergence under step refinement. The `verify` command compares exact digital values and real values against supplied time-indexed reference data and tolerances. Failed comparisons return exit status 1; invalid requests and runtime errors return 2. See [API notes](docs/API.md#numerical-verification) for reference format and solver limitations.
 

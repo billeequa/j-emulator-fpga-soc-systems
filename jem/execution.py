@@ -12,6 +12,9 @@ TRACE_CELLS=2_000_000
 class BatchResult(ct.Structure):
     _fields_=[("events",U),("edges",U),("rows",U)]
 
+class NodeProfile(ct.Structure):
+    _fields_=[("calls",U),("samples",U),("wall_ns",U)]
+
 class ExecutionLimit(ValidationError):
     pass
 
@@ -39,12 +42,16 @@ class Probes:
                  for j,s in enumerate(self.specs)}} for i in range(0,count*stride,stride)]
 
 def select_engine(sim,requested):
-    if requested not in ("auto","native","reference"):raise ValidationError("Select auto, native or reference engine")
+    if requested not in ("auto","native","hybrid","reference"):
+        raise ValidationError("Select auto, native, hybrid or reference engine")
     reasons=[]
-    if not sim._native_safe:reasons.append("Python model, TCP peer or processor transaction callbacks")
-    if sim.bus.next_time()!=MAX_TIME+1:reasons.append("pending host bus events")
+    if sim.continuous_host:reasons.append("Algebraic host callbacks: "+", ".join(sim.continuous_host))
+    if len(sim.host_clocks):reasons.append("Clocked host callbacks require synchronization")
+    if sim.bus.next_time()!=MAX_TIME+1:reasons.append("Pending host bus events")
     if requested=="native" and reasons:raise ValidationError("Native batching unavailable: "+", ".join(reasons))
-    return ("reference" if requested=="reference" or reasons else "native"),reasons
+    if requested=="hybrid" and sim.continuous_host:raise ValidationError("Hybrid batching unavailable: "+reasons[0])
+    if requested=="reference" or sim.continuous_host:return "reference",reasons
+    return ("hybrid" if requested=="hybrid" or reasons else "native"),reasons
 
 class Execution:
     def __init__(self,sim,engine,max_events,mode):
@@ -52,10 +59,10 @@ class Execution:
         self.sim=sim;self.engine,reasons=select_engine(sim,engine);self.budget=max_events
         self.start=time.perf_counter()
         self.report={"engine":self.engine,"requested_engine":engine,"fallback_reasons":reasons,"mode":mode,
-                     "start_time_ps":sim.time_ps,"events":0,"edges":0,"samples":0,"max_events":max_events}
+                     "start_time_ps":sim.time_ps,"events":0,"edges":0,"samples":0,"max_events":max_events,"native_events":0,"host_events":0,"native_batches":0,"host_boundaries":0}
     def __enter__(self):
         # Reference mode deliberately recomputes the entire combinational schedule.
-        self.sim.lib.jem_incremental(self.sim.handle,int(self.engine=="native"))
+        self.sim.lib.jem_incremental(self.sim.handle,int(self.engine!="reference"))
         return self
     def __exit__(self,typ,val,tb):
         self.report.update(end_time_ps=self.sim.time_ps,wall_seconds=time.perf_counter()-self.start,
@@ -67,21 +74,44 @@ class Execution:
         left=self.budget-self.report["events"]
         if left<=0:raise ExecutionLimit("Event limit reached; increase max_events or shorten the run")
         return min(left,CHUNK_EVENTS)
+    def host_step(self,end,clock=-1,probes=None):
+        self.remaining()
+        if clock>=0:
+            target=self.sim.lib.jem_next(self.sim.handle)
+            if target==MAX_TIME+1:raise ValidationError("No future clock edge")
+            end=min(end,target)
+            old=self.sim.lib.jem_value(self.sim.handle,clock)
+        self.report["events"]+=1;self.report["host_events"]+=1
+        self.sim._advance(end)
+        if clock>=0 and not old and self.sim.lib.jem_value(self.sim.handle,clock):self.report["edges"]+=1
+        return [probes.row(self.sim)] if probes else []
     def batch(self,end,clock=-1,edges=0,probes=None,capacity=0):
         result=BatchResult();count=len(probes.specs) if probes else 0
         buffer=(U*(capacity*(count+1)))() if capacity else None
+        hybrid=self.engine=="hybrid"
         code=self.sim.lib.jem_batch(self.sim.handle,end,self.remaining(),clock,edges,
-                                    probes.indices if probes else None,count,buffer,capacity,ct.byref(result))
+                                    probes.indices if probes else None,count,buffer,capacity,
+                                    self.sim.bus.next_time() if hybrid else MAX_TIME+1,
+                                    self.sim.host_clocks if hybrid else None,len(self.sim.host_clocks) if hybrid else 0,
+                                    ct.byref(result))
         self.report["events"]+=result.events;self.report["edges"]+=result.edges
+        self.report["native_events"]+=result.events
+        self.report["native_batches"]+=1
         self.sim._check()
         if code==2:raise ValidationError("No future clock edge")
         if code<0:raise ValidationError("Invalid native execution")
-        return probes.rows(buffer,result.rows) if capacity else []
+        rows=probes.rows(buffer,result.rows) if capacity else []
+        if code==3:
+            self.report["host_boundaries"]+=1
+            # C returns this only before a host timestamp, with budget and
+            # trace capacity still available. Process the entire edge group
+            # and due bus completions through the same reference coordinator.
+            rows.extend(self.host_step(end,clock,probes if capacity else None))
+        return rows
     def advance(self,end):
         while self.sim.time_ps<end:
-            if self.engine=="native":self.batch(end)
-            else:
-                self.remaining();self.report["events"]+=1;self.sim._advance(end)
+            if self.engine!="reference":self.batch(end)
+            else:self.host_step(end)
 
 def run(sim,duration,probes,max_events,sample_period,trace,engine,max_samples):
     start=sim.time_ps;end=start+ticks(duration)
@@ -103,10 +133,10 @@ def run(sim,duration,probes,max_events,sample_period,trace,engine,max_samples):
             if dt is not None:
                 target=min(end,start+len(rows)*dt)
                 e.advance(target);rows.append(signals.row(sim))
-            elif e.engine=="native":
+            elif e.engine!="reference":
                 rows.extend(e.batch(end,probes=signals,capacity=min(4096,cap-len(rows),max(1,65536//(len(signals.specs)+1)))))
             else:
-                e.remaining();e.report["events"]+=1;sim._advance(end);rows.append(signals.row(sim))
+                rows.extend(e.host_step(end,probes=signals))
             e.report["samples"]=len(rows)
     return rows
 
@@ -117,10 +147,6 @@ def step(sim,clock,edges,max_events,engine):
     with Execution(sim,engine,max_events,"clock") as e:
         e.report.update(clock=clock,requested_edges=edges)
         while e.report["edges"]<edges:
-            if e.engine=="native":e.batch(MAX_TIME,clock=i,edges=edges-e.report["edges"])
-            else:
-                e.remaining();target=sim.lib.jem_next(sim.handle)
-                if target==MAX_TIME+1:raise ValidationError("No future clock edge")
-                old=sim.lib.jem_value(sim.handle,i);e.report["events"]+=1;sim._advance(target)
-                if not old and sim.lib.jem_value(sim.handle,i):e.report["edges"]+=1
+            if e.engine!="reference":e.batch(MAX_TIME,clock=i,edges=edges-e.report["edges"])
+            else:e.host_step(MAX_TIME,clock=i)
     return sim.state()

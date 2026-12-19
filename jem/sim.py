@@ -2,20 +2,15 @@
 import ctypes as ct
 import time
 import csv
-import hashlib
-from collections import OrderedDict
 import importlib.util
-import os
 from pathlib import Path
-import shlex
 import struct
-import subprocess
-import sys
 import tempfile
 from .project import KERNEL_IDS, MAX_TIME, PLUGINS, ValidationError, _uint, _number
 from .mmio import BusRuntime, Request, OPS, validate_buses, address
-from .execution import BatchResult
+from .execution import BatchResult, NodeProfile
 from .repro import Journal, identity, operation
+from .build import compile_lib
 
 U=ct.c_uint64
 CB=ct.CFUNCTYPE(U,U,U,U,U,U)
@@ -36,36 +31,9 @@ class TaskOutput(ct.Structure):
     _fields_=[("operation",ct.c_uint32),("address",ct.c_uint32),("value",ct.c_uint32),
               ("reserved",ct.c_uint32),("delay_ps",U),("state",U),("output",U)]
 
-_CACHE=OrderedDict()
-
-def compile_lib(source, build, cache=False):
-    source=Path(source)
-    suffix=".dylib" if sys.platform=="darwin" else ".dll" if os.name=="nt" else ".so"
-    compiler=shlex.split(os.environ.get("CC","cc"))
-    flags=["-std=c11","-O2","-shared","-I",str(Path(__file__).with_name("include"))]+([] if os.name=="nt" else ["-fPIC"])
-    # Only engine and generated stateless expression code can be reused.
-    # Imported executable models always compile fresh, preserving instance state.
-    key=None
-    if cache:
-        h=hashlib.sha256(repr((compiler,flags,sys.platform)).encode())
-        sources=sorted(source.parent.glob("*.c")) if source.name=="kernel.c" else [source]
-        for file in sources:h.update(file.name.encode());h.update(file.read_bytes())
-        key=h.digest()
-        if key in _CACHE:_CACHE.move_to_end(key);return _CACHE[key]
-    build.mkdir(parents=True,exist_ok=True)
-    fd,tmp=tempfile.mkstemp(suffix=suffix,dir=build); os.close(fd)
-    try:
-        r=subprocess.run(compiler+flags+[str(source),"-o",tmp]+([] if os.name=="nt" else ["-lm"]),capture_output=True,text=True,timeout=60)
-        if r.returncode: raise ValidationError(f"Compiler failed for {source.name}:\n{r.stderr}")
-        lib=ct.CDLL(tmp)
-        if key is not None:
-            _CACHE[key]=lib
-            if len(_CACHE)>16:_CACHE.popitem(last=False)
-        return lib
-    except (OSError,subprocess.TimeoutExpired) as e: raise ValidationError(f"Compiler unavailable or timed out: {e}") from e
-
 class Simulation:
     def __init__(self,project,policy=None,trust=False,*,record=False,replay=None):
+        started=time.perf_counter();self.build_stats=[]
         self.nodes,self.order,self.report=project.elaborate(policy)
         self.ids={n["id"]:i for i,n in enumerate(self.nodes)}
         self.aliases=self.report["aliases"]
@@ -78,8 +46,18 @@ class Simulation:
         if replay is not None:
             from .repro import require_identity
             require_identity(self.identity,replay['identity'])
-        self._native_safe=not any(n["kind"].startswith("python") or n["kind"] in ("processor_mmio","real_expression","tcp_component","tcp_processor") for n in self.nodes)
-        if self.journal is not None and any(n['kind'] in PLUGINS for n in self.nodes):self._native_safe=False
+        # Algebraic Python/recorded callbacks can execute on every settle.
+        # Clocked host callbacks, however, need only their rising timestamps.
+        host_clocks=set();self.continuous_host=[]
+        for n in self.nodes:
+            host=(n["kind"].startswith("python") or n["kind"] in ("processor_mmio","real_expression","tcp_component","tcp_processor")
+                  or self.journal is not None and n["kind"] in PLUGINS)
+            if host:
+                clock=n["inputs"].get(n.get("clock_port"))
+                if clock is None:self.continuous_host.append(n["id"])
+                else:host_clocks.add(clock)
+        self.host_clocks=(ct.c_size_t*len(host_clocks))(*sorted(host_clocks))
+        self._native_safe=not self.continuous_host and not host_clocks
         self.bus=BusRuntime(validate_buses(project.data.get("buses",{}),self.nodes))
         self.peers=[];self.tasks={}; self._issued=[]; self._host_result=None
         self.temp=tempfile.TemporaryDirectory(prefix="jem-")
@@ -88,7 +66,7 @@ class Simulation:
             self.temp.cleanup()
             raise ValidationError("Project imports executable C/Python or connects to TCP; use trust=True or --trust only for reviewed code and peers")
         try:
-            self.lib=compile_lib(Path(__file__).with_name("kernel.c"),build,cache=True)
+            self.lib=compile_lib(Path(__file__).with_name("kernel.c"),build,cache=True,stats=self.build_stats)
             for name,args,out in [
                 ("jem_create",[ct.POINTER(Node),ct.c_size_t,ct.POINTER(ct.c_size_t),ct.c_size_t,ct.POINTER(ct.c_size_t),ct.POINTER(ct.c_size_t)],ct.c_void_p),
                 ("jem_free",[ct.c_void_p],None),("jem_time",[ct.c_void_p],U),
@@ -97,7 +75,10 @@ class Simulation:
                 ("jem_memory_word",[ct.c_void_p,ct.c_size_t,ct.c_size_t],U),
                 ("jem_bad",[ct.c_void_p],ct.c_size_t),("jem_bad_time",[ct.c_void_p],U),
                 ("jem_incremental",[ct.c_void_p,ct.c_int],None),
-                ("jem_batch",[ct.c_void_p,U,U,ct.c_int,U,ct.POINTER(ct.c_size_t),ct.c_size_t,ct.POINTER(U),ct.c_size_t,ct.POINTER(BatchResult)],ct.c_int),
+                ("jem_batch",[ct.c_void_p,U,U,ct.c_int,U,ct.POINTER(ct.c_size_t),ct.c_size_t,ct.POINTER(U),ct.c_size_t,U,ct.POINTER(ct.c_size_t),ct.c_size_t,ct.POINTER(BatchResult)],ct.c_int),
+                ("jem_profile_start",[ct.c_void_p],ct.c_int),
+                ("jem_profile_read",[ct.c_void_p,ct.c_size_t,ct.POINTER(NodeProfile)],None),
+                ("jem_profile_stop",[ct.c_void_p],None),
                 ("jem_checkpoint_words",[ct.c_void_p],ct.c_size_t),
                 ("jem_storage_depth",[ct.c_void_p,ct.c_size_t],ct.c_size_t),
                 ("jem_inspect_state",[ct.c_void_p,ct.c_size_t,ct.c_size_t,ct.c_size_t,ct.POINTER(U)],ct.c_size_t),
@@ -109,7 +90,7 @@ class Simulation:
             if any(n["lowered"] in ("_expression","_pack") for n in self.nodes):
                 from .hdl import native_source
                 source=build/"expressions.c";source.write_text(native_source(self.nodes))
-                expr_lib=compile_lib(source,build,cache=True);self.keep.append(expr_lib)
+                expr_lib=compile_lib(source,build,cache=True,stats=self.build_stats);self.keep.append(expr_lib)
             for i,n in enumerate(self.nodes):
                 k=n["kind"]; lowered=n["lowered"]; p=n["inputs"]
                 initial=bits(n["initial"]) if n["type"]=="real" else n["initial"]
@@ -133,7 +114,7 @@ class Simulation:
                     def invoke(a,b,t,old,param,n=n):
                         try:return n["expression"]({"a":a,"b":b,"t":t*1e-12,"old":old})
                         except Exception as e:self.errors.append(f"{n['id']} at {t}ps: {e}");return float("nan")
-                    real_fn=REAL_CB(invoke);self.keep.append(real_fn)
+                    real_fn=REAL_CB(self._profile_callback(n,invoke));self.keep.append(real_fn)
                 if k in PLUGINS:
                     cb=self._task(n,build) if k=="processor_mmio" else self._callback(n,build)
                     self.keep.append(cb)
@@ -153,6 +134,9 @@ class Simulation:
             self.handle=self.lib.jem_create(arr,len(arr),order,len(order),offsets,deps)
             if not self.handle: raise MemoryError("Native kernel allocation failed")
             self._check()
+            self.build_report={"wall_seconds":time.perf_counter()-started,"libraries":self.build_stats,
+                               "cache_hits":sum(row["cache"]!="compiled" for row in self.build_stats),
+                               "compiled":sum(row["cache"]=="compiled" for row in self.build_stats)}
         except BaseException:
             self.close()
             raise
@@ -225,7 +209,7 @@ class Simulation:
         else:
             f=None
             if self.journal is None or not self.journal.replay:
-                lib=compile_lib(n["source"],build)
+                lib=compile_lib(n["source"],build,stats=self.build_stats)
                 self.keep.append(lib);self._model_state(n,lib)
                 try: f=lib.jem_task
                 except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
@@ -238,6 +222,7 @@ class Simulation:
                     return {k:getattr(out,k) for k,_ in TaskOutput._fields_}
                 response=self._exchange(n,request,perform)
                 for k,_ in TaskOutput._fields_:setattr(out,k,response[k])
+        profiled_dispatch=self._profile_callback(n,dispatch)
         initial={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False,"irq_pending":False,"irq_level":False}
         task=dict(initial)
         self.tasks[n["id"]]=task
@@ -254,8 +239,7 @@ class Simulation:
             try:
                 inp=TaskInput(2,task["status"],task["data"],int(task["first"]),t,task["state"],a,b,param,int(task["irq_pending"]),int(task["irq_level"]))
                 out=TaskOutput(0,0,0,0,0,task["state"],old)
-                if self.profile_enabled:self._profile_callback(n,dispatch)(inp,out)
-                else:dispatch(inp,out)
+                profiled_dispatch(inp,out)
                 if out.reserved or out.operation not in OPS:
                     raise ValidationError("Invalid task request")
                 task["first"]=False;task["state"]=out.state
@@ -290,7 +274,7 @@ class Simulation:
                 if not callable(f):raise ValidationError(f"{path.name}: missing evaluate(a,b,time_ps,old,param)")
                 self._model_state(n,mod,python=True)
             else:
-                lib=compile_lib(path,build);self.keep.append(lib);self._model_state(n,lib)
+                lib=compile_lib(path,build,stats=self.build_stats);self.keep.append(lib);self._model_state(n,lib)
                 entry="jem_evaluate_real" if is_real else "jem_evaluate"
                 try:f=signature((entry,lib))
                 except AttributeError as e:raise ValidationError(f"{path.name}: missing exported {entry}") from e
@@ -365,14 +349,16 @@ class Simulation:
     def transact(self,bus,op,addr,value=0,max_events=100_000):
         """Issue a timed debugger transaction on the same ordered bus."""
         if bus not in self.bus.buses or op not in ("read","write"):raise ValidationError("Unknown bus or operation")
+        if type(max_events)!=int or not 1<=max_events<=10**9:raise ValidationError("max_events must be 1..1000000000")
+        if any(r.issuer=="__host__" for q in self.bus.queue.values() for r in q):
+            raise ValidationError("A debugger transaction is still pending; advance or reset the simulation")
         self._host_result=None
         ready=self.bus.submit(Request("__host__",bus,op,address(addr),_uint(value,32,"write value")),self.time_ps)
-        for _ in range(max_events):
-            self._advance(ready)
-            if self._host_result is not None:
-                status,data=self._host_result
-                return {"status":status,"data":data,"time_ps":self.time_ps}
-        raise ValidationError("Transaction event limit reached")
+        from .execution import Execution
+        with Execution(self,"auto",max_events,"transaction") as execution:execution.advance(ready)
+        if self._host_result is None:raise ValidationError("Transaction completion missing")
+        status,data=self._host_result
+        return {"status":status,"data":data,"time_ps":self.time_ps}
     def _advance(self,limit):
         t=min(limit,self.lib.jem_next(self.handle),self.bus.next_time())
         if self.bus.next_time()==t:
@@ -390,19 +376,48 @@ class Simulation:
         self._check()
         return r
     @operation
-    def run(self,duration,probes=None,max_events=100_000,*,sample_period=None,trace=True,engine="auto",max_samples=100001,profile=False):
+    def run(self,duration,probes=None,max_events=100_000,*,sample_period=None,trace=True,engine="auto",max_samples=100001,profile=False,profile_native=False):
         from .execution import run
         self.profile_enabled=bool(profile);self.profile_data={}
+        if profile_native and self.lib.jem_profile_start(self.handle):raise ValidationError("Native profile allocation failed")
+        previous=self.last_run
         try:return run(self,duration,probes,max_events,sample_period,trace,engine,max_samples)
         finally:
             self.profile_enabled=False
-            if profile and self.last_run is not None:
+            if profile_native:
+                try:
+                    if self.last_run is not previous and self.last_run is not None:self.last_run["native_profile"]=self.native_profile()
+                finally:self.lib.jem_profile_stop(self.handle)
+            if profile and self.last_run is not previous and self.last_run is not None:
                 entries=[{"node":n,**stats} for n,stats in self.profile_data.items()]
                 self.last_run["callback_profile"]={"nodes":sorted(entries,key=lambda v:-v["wall_ns"]),"scope":"host Python/TCP callbacks and modeled processor dispatch; C kernel not individually timed"}
+    def native_profile(self):
+        entries=[];domains={}
+        for i,n in enumerate(self.nodes):
+            r=NodeProfile();self.lib.jem_profile_read(self.handle,i,ct.byref(r))
+            if not r.calls:continue
+            clocks=n.get("clock_domains",[])
+            if n.get("clock2_port"):
+                clocks=sorted(set(clocks)|{self.nodes[n["inputs"][n["clock2_port"]]]["id"]})
+            label="+".join(clocks) if clocks else "(unclocked)"
+            group=domains.setdefault(label,{"evaluations":0,"timed_evaluations":0,"sampled_wall_ns":0})
+            item={"node":n["id"],"kind":n["kind"],"clock_domains":clocks,"evaluations":r.calls,
+                  "timed_evaluations":r.samples,"sampled_wall_ns":r.wall_ns}
+            for k in group:group[k]+=item[k]
+            entries.append(item)
+        return {"nodes":sorted(entries,key=lambda v:-v["evaluations"]),"domains":domains,"sample_stride":64,
+                "scope":"Exact compute invocations, sampled compute wall time (including host callback if invoked); excludes scheduler/commit/observation. Timing is coarse and profiling adds overhead."}
     @operation
-    def step(self,clock,edges=1,max_events=100_000,*,engine="auto"):
+    def step(self,clock,edges=1,max_events=100_000,*,engine="auto",profile_native=False):
         from .execution import step
-        return step(self,clock,edges,max_events,engine)
+        if not profile_native:return step(self,clock,edges,max_events,engine)
+        if self.lib.jem_profile_start(self.handle):raise ValidationError("Native profile allocation failed")
+        previous=self.last_run
+        try:return step(self,clock,edges,max_events,engine)
+        finally:
+            try:
+                if self.last_run is not previous and self.last_run is not None:self.last_run["native_profile"]=self.native_profile()
+            finally:self.lib.jem_profile_stop(self.handle)
     @operation
     def capture(self,*args,**kwargs):
         from .instrument import capture

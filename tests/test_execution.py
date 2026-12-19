@@ -69,7 +69,7 @@ class ExecutionTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValidationError,"Native batching unavailable"):
                         s.run("50ns",engine="native")
                     s.run("50ns",trace=False)
-                    self.assertEqual(s.last_run["engine"],"reference")
+                    self.assertEqual(s.last_run["engine"],"reference" if name=="mixed" else "hybrid")
                     self.assertTrue(s.last_run["fallback_reasons"])
 
     def test_benchmark_smoke(self):

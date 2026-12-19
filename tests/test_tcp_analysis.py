@@ -33,7 +33,7 @@ class TCPAnalysisTests(unittest.TestCase):
         with p.build(trust=True) as s:
             s.step("clk",3);self.assertEqual(s.peek("remote"),4);self.assertEqual(s.peek("remote.count"),3)
             self.assertAlmostEqual(s.peek("remote.dt"),1e-6)
-            self.assertEqual(s.last_run["engine"],"reference")
+            self.assertEqual(s.last_run["engine"],"hybrid")
         thread.join(timeout=2);self.assertFalse(thread.is_alive());self.assertEqual(seen,[0,1000000,2000000,3000000])
     def test_python_tcp_processor_mmio(self):
         def handler(r):

@@ -49,18 +49,19 @@ def main(argv=None):
     p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile");p.add_argument("--dry-run",action="store_true")
     p=sub.add_parser("check",aliases=["resources"]); p.add_argument("path"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--transactions",action="store_true"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
-    p.add_argument("--engine",choices=["auto","native","reference"],default="auto")
+    p.add_argument("--engine",choices=["auto","native","hybrid","reference"],default="auto")
     p.add_argument("--max-events",type=int,default=100000);p.add_argument("--max-samples",type=int,default=100001)
-    p.add_argument("--sample-period");p.add_argument("--no-trace",action="store_true");p.add_argument("--profile-callbacks",action="store_true")
+    p.add_argument("--sample-period");p.add_argument("--no-trace",action="store_true");p.add_argument("--profile-callbacks",action="store_true");p.add_argument("--profile-native",action="store_true")
     p.add_argument("--checkpoint-out");p.add_argument("--restore");p.add_argument("--record");p.add_argument("--manifest")
     p=sub.add_parser("replay");p.add_argument("path");p.add_argument("record");p.add_argument("--trust",action="store_true")
     p=sub.add_parser("until");p.add_argument("path");p.add_argument("condition",help="JSON condition object");p.add_argument("--duration",required=True);p.add_argument("--watch",action="append",default=[]);p.add_argument("--history",type=int,default=100);p.add_argument("--max-events",type=int,default=100000);p.add_argument("--restore");p.add_argument("--checkpoint-out");p.add_argument("--trust",action="store_true")
     p=sub.add_parser("state-inspect");p.add_argument("path");p.add_argument("signal");p.add_argument("--restore");p.add_argument("--duration",default="0ps");p.add_argument("--offset",type=int,default=0);p.add_argument("--limit",type=int,default=32);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("compare-traces");p.add_argument("path");p.add_argument("expected");p.add_argument("observed");p.add_argument("--atol",type=float,default=1e-9);p.add_argument("--rtol",type=float,default=1e-9)
     p=sub.add_parser("verify");p.add_argument("path");p.add_argument("reference");p.add_argument("--trust",action="store_true")
-    p.add_argument("--engine",choices=["auto","native","reference"],default="auto");p.add_argument("--max-events",type=int,default=100000)
+    p.add_argument("--engine",choices=["auto","native","hybrid","reference"],default="auto");p.add_argument("--max-events",type=int,default=100000)
     sub.add_parser("accuracy")
     p=sub.add_parser("benchmark");p.add_argument("--cycles",type=int,default=50000);p.add_argument("--repeats",type=int,default=3)
+    p=sub.add_parser("benchmark-mixed");p.add_argument("--cycles",type=int,default=50000);p.add_argument("--repeats",type=int,default=3)
     p=sub.add_parser("capture"); p.add_argument("path"); p.add_argument("trigger"); p.add_argument("--duration",default="1us"); p.add_argument("--probe",action="append",default=[]); p.add_argument("--threshold",type=float,default=0.5); p.add_argument("--edge",choices=["rising","falling","either"],default="rising"); p.add_argument("--pre",type=int,default=128); p.add_argument("--post",type=int,default=128); p.add_argument("--trust",action="store_true"); p.add_argument("--csv")
     p=sub.add_parser("spectrum"); p.add_argument("path"); p.add_argument("signal"); p.add_argument("--period",default="10ns"); p.add_argument("--count",type=int,default=1024); p.add_argument("--trust",action="store_true")
     p=sub.add_parser("experiment");p.add_argument("path");p.add_argument("definition");p.add_argument("--trust",action="store_true")
@@ -95,6 +96,9 @@ def main(argv=None):
             result=numerical_report();exit_code=0 if result["passed"] else 1
         elif a.command=="benchmark":
             result=benchmark(a.cycles,a.repeats);exit_code=0 if result["passed"] else 1
+        elif a.command=="benchmark-mixed":
+            from .benchmark import mixed_benchmark
+            result=mixed_benchmark(a.cycles,a.repeats);exit_code=0 if result["passed"] else 1
         elif a.command=="catalog":
             from .targets import builtin_catalog
             if a.kind:
@@ -268,15 +272,15 @@ def main(argv=None):
                 with p.build(a.policy,trust=a.trust,record=bool(a.record)) as s:
                     if a.restore:s.restore_checkpoint(a.restore)
                     if a.clock:
-                        result=s.step(a.clock,a.edges,max_events=a.max_events,engine=a.engine)
+                        result=s.step(a.clock,a.edges,max_events=a.max_events,engine=a.engine,profile_native=a.profile_native)
                     else:
                         trace=s.run(a.duration,a.probe,max_events=a.max_events,sample_period=a.sample_period,
-                                    trace=not a.no_trace,engine=a.engine,max_samples=a.max_samples,profile=a.profile_callbacks)
+                                    trace=not a.no_trace,engine=a.engine,max_samples=a.max_samples,profile=a.profile_callbacks,profile_native=a.profile_native)
                         if a.csv: export_csv(a.csv,trace)
                         result={"samples":len(trace),"time_ps":s.time_ps}
                         if not a.compact:result.update(final=s.state(),trace=trace if not a.csv else None)
                         if a.csv:result["trace_path"]=str(Path(a.csv).resolve())
-                    result["execution"]=s.last_run
+                    result["execution"]=s.last_run;result["build"]=s.build_report
                     if a.transactions:result["transactions"]=s.transactions();result["registers"]=s.registers()
                     if a.checkpoint_out:result["checkpoint"]=s.save_checkpoint(a.checkpoint_out)
                     if a.record:result["record"]=s.save_record(a.record)

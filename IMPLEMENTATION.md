@@ -1,11 +1,11 @@
-# Implementation status — v0.8.2
+# Implementation status — v0.8.3
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
 | Area | Implemented | Next |
 |---|---|---|
 | Projects | Folder persistence, separate source files, JSON wiring, nested subsystems, shared component editor | Parameterized definitions, migrations |
-| Digital execution | Independent rational clocks, staged edges, bit vectors/taps, reset, native batching, dirty dependency settling | Scheduler scaling, more timing fidelity |
+| Digital execution | Independent rational clocks, staged edges, bit vectors/taps, reset, native/hybrid batching, dirty dependency settling | Scheduler scaling, more timing fidelity |
 | Standard IP | RAM/FIFO/ROM, mux, comparators, extension, concat, accumulator, MAC, FIR, NCO, PWM, synchronizer, shift/edge blocks; typed fixed arithmetic, pipelining, FIR/IIR/PI/PID, complex, CORDIC/DDS, CIC, shared FIR/framed FFT, UART/SPI, dual-clock FIFO and RAM | Continuous FFT, biquads, richer protocols |
 | CPU / bus | Native C tasks, timed 32-bit MMIO, permissions, sampled interrupt and reset | Field ownership, byte enables, multiple IRQs, eventually ARM execution |
 | HDL | Validated two-state Verilog subset; signed expressions, parameters, multiple outputs/internal nets, continuous assignments and clocked nonblocking control flow | Instances, generate and four-state logic |
@@ -13,12 +13,12 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 | Environment | Binary64, analytic RF and arbitrary waveforms, noise, IQ arithmetic, real FIR/IIR, sampled delays and converters, Euler/exact scalar/RK4 solvers | Continuous delay, richer RF channels, nonlinear vector/adaptive dynamics |
 | Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments, sweeps and windowed comparison metrics; independent rational fixed-point tests | Cross-version replay and independent hardware comparisons |
 | Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts, grid preflight, line-plot zoom/cursor | Streaming capture, richer GUI |
-| Clients | JSON CLI, Python API, browser editor, shared browser/CLI session, TCP control; transactional batches, live IP descriptions, graph queries and scalar measurements | Manual GUI testing, richer native profiling |
+| Clients | JSON CLI, Python API, browser editor, shared browser/CLI session, TCP control; transactional batches, live IP descriptions, graph queries and scalar measurements | Manual GUI testing, longer streaming instrumentation |
 | External processes | Synchronous named typed TCP ports; separate Python processor with MMIO; managed reviewed Python peer startup/logs/cleanup | Asynchronous and real-time pacing, bulk transfer and replay |
 
 ## Verification and performance
 
-- Native execution processes every eligible modeled event inside C; imported Python and timed processor MMIO use host-coordinated reference execution. Compact arrays and dirty settling replace unnecessary per-event work. No subsystem reduction yet.
+- Native execution processes eligible events in C; hybrid execution stops before host rising edges or MMIO completions, processes the whole coincident group, and resumes batching. Algebraic host callbacks remain reference. Compact arrays and dirty settling preserve cycles. No subsystem reduction yet.
 - Rational clocks carry fractional remainders; timing quantization stays below 1 ps. Numerical solvers now integrate the actual interval with previously sampled, held inputs (a deliberate change from the previous completing-edge convention).
 - Independent reference tests measure absolute/RMS/relative errors and observed orders. The runtime rejects nonfinite results even in untraced batches. Fixed-step solvers remain modeler-controlled.
 - v0.5 baseline example benchmark (Linux x86-64, Python 3.12, 50,000 cycles, median of three): untraced native throughput ~37M / 2.15M / 0.50M modeled cycles/s for 1 / 64 / 256 counters, versus ~0.19M / 0.17M / 0.13M with reference execution. With one event-probe: ~1.12M / 0.68M / 0.34M. One Python callback: ~0.15M cycles/s. Peak RSS across the entire benchmark, including traced cases: ~68 MiB. These are small synthetic workloads, not hardware guarantees; short-run timings vary.
@@ -32,6 +32,26 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Shared integer-picosecond event time; coincident rising edges sample old register outputs and commit together.
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
+
+## v0.8.3 verification
+- 116 automated tests and the independent numerical accuracy suite passed. Browser JavaScript syntax checked; interactive visual verification remains outstanding.
+
+- Hybrid scheduler executes native events between exclusive host barriers
+  (clocked C tasks, Python, TCP, bus completions). Exact native/reference trace,
+  event and state comparisons including clock-step, fractional clocks,
+  coincident writes, callback failure and event/trace budgets.
+- Optional exact evaluation counts and sampled native compute timing by
+  component/clock-domain group; private, bounded transitive-header-aware C
+  binary cache across CLI invocations; distinct mutable library instances.
+- 50,000-cycle, median-of-three mixed two-FPGA benchmark: 12.6x untraced and
+  7.5x sparse speedup with slow host; 1.22x/1.12x at comparable rates. All
+  state/trace hashes match. Whole mixed benchmark RSS ~166 MiB including MMIO
+  logs; native benchmark ~70 MiB. Untraced native throughput
+  ~36.6M / 2.18M / 0.50M cycles/s for 1 / 64 / 256 counters.
+- All 12 mixed controller integration checks passed in both engines, all
+  four saved traces identical. Cold/warm CLI build ~0.96 s / 0.037 s.
+  See [performance contracts](docs/PERFORMANCE.md); host-specific numbers,
+  not physical timing or speed guarantees.
 
 ## v0.8.2 verification
 - 110 automated tests passed, including restored-vs-uninterrupted traces across storage, DSP, RF, fractional/jittered clocks, native task state, Python/C hooks, offline TCP replay and bounded debugging. Independent numerical suite passed; browser JS syntax checked, visual testing outstanding.
