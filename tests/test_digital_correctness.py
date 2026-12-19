@@ -336,12 +336,14 @@ class DigitalCorrectnessTests(unittest.TestCase):
         ]
         for a, b, sh in vectors:
             tb_lines.append(f"    a=16'h{a:04x}; b=16'h{b:04x}; sh=4'd{sh}; #1; $display(\"%h %h %h\", prod, sra, packed);")
-        tb_lines.extend(["    $finish;", "  end", "endmodule"])
+        # Keep vvp's $finish diagnostic out of the hexadecimal output.
+        tb_lines.extend(["    $finish(0);", "  end", "endmodule"])
         tb_path = self.root / "tb.v"
         tb_path.write_text("\n".join(tb_lines) + "\n")
         sim_bin = self.root / "sim.vvp"
         subprocess.run(["iverilog", "-g2001", "-o", str(sim_bin), str(dut_path), str(tb_path)], check=True)
         out = subprocess.run(["vvp", str(sim_bin)], capture_output=True, text=True, check=True).stdout.strip().splitlines()
+        self.assertEqual(len(out), len(vectors))
         iv_results = [tuple(int(tok, 16) for tok in line.split()) for line in out]
 
         p = self._run_verilog(dut_src, {"a": (16, 0), "b": (16, 0), "sh": (4, 0)})
