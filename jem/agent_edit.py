@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from .project import Project, ValidationError, manifest_path, safe_source
+from .project import Project, ValidationError, manifest_path
 from .agent_graph import diagnose, differences, layout
 
 class EditError(ValidationError):
@@ -73,10 +73,12 @@ def apply(path,definition,*,base=None,create=None,dry_run=False,draft=False,poli
                 if source.is_dir():
                     if any(f.is_symlink() for f in source.rglob("*")):raise ValidationError("Batch staging does not follow project symlinks")
                     shutil.copytree(source,staged.root/name,ignore=shutil.ignore_patterns("__pycache__","*.pyc"))
-            for n in original.data["nodes"]:
-                if source:=n["params"].get("source"):
-                    src=safe_source(original.root,source);target=staged.root/source
-                    if not target.exists():target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(src,target)
+            for source,src in original.referenced_sources():
+                target=staged.root/source
+                if not target.resolve().is_relative_to(staged.root):raise ValidationError("Source path escapes staging")
+                if not target.exists():
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copyfile(src,target)
             existing={f.relative_to(staged.root) for f in staged.root.rglob("*") if f.is_file()}
         for index,op in enumerate(ops):
             try:_perform(staged,op,base)

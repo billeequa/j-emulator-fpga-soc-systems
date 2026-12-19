@@ -45,11 +45,15 @@ def spi(config,times,clock,data,select):
     if type(mode)!=int or mode not in range(4) or type(width)!=int or not 1<=width<=64 or type(msb)!=bool or active not in (0,1):raise ValidationError("Invalid SPI framing")
     rising=mode in (0,3);cap=limit(config);words=[];total=0;partial=0;uncertain=0;v=0;n=0;ambiguous=select[0]==active;start=None
     for i in range(1,len(times)):
-        if select[i]!=active:
+        sample = clock[i]!=clock[i-1] and bool(clock[i])==rising
+        # In CPHA=1 the modeled master deselects on the final sampling edge.
+        # As in spi_slave(), keep this bit. The select change flags ambiguity.
+        last = mode in (1,3) and sample and select[i-1]==active and n==width-1
+        if select[i]!=active and not last:
             if n:partial+=1
             n=0;v=0;ambiguous=False
             continue
-        if clock[i]==clock[i-1] or bool(clock[i])!=rising:continue
+        if not sample:continue
         if not n:start=times[i]
         ambiguous |= data[i]!=data[i-1] or select[i]!=select[i-1]
         v=(v<<1)|int(data[i]) if msb else v|(int(data[i])<<n);n+=1

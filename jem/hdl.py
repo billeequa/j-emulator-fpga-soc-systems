@@ -150,7 +150,8 @@ def emit(tree,refs,context=0,sign_context=None):
     if kind=="cat":
         shift=selfw;parts=[]
         for part in arg[0]:
-            shift-=part[1];parts.append(f"(({emit(part,refs)}) << {shift})")
+            # Comparisons and logical operators yield a C int. Widen before shifting.
+            shift-=part[1];parts.append(f"((uint64_t)({emit(part,refs)}) << {shift})")
         return "("+" | ".join(parts)+")"
     if kind=="mux":
         cond,a,b=arg

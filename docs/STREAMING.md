@@ -16,7 +16,7 @@ These are native, clocked IP models. Use `jem catalog` for available kinds, `jem
 |---|---|
 | stream_register | One-entry registered stream |
 | stream_fifo | `depth` entries; `level` occupancy |
-| dual_clock_fifo | Power-of-two `depth` ≥ 2; write `clk`, read `clk2`; Gray-coded pointers with two-stage synchronization; write-side `ready`/estimated `level`, read-side valid/data |
+| dual_clock_fifo | Power-of-two `depth` ≥ 2, write `clk`, read `clk2`, Gray-coded pointers with two-stage synchronization. The writer owns `ready`. The reader owns `valid`, data and the estimated `level`. |
 | dual_port_ram | `depth`, `width`; A: data/address/write-enable `a,b,c`, clock `clk`, result `out`; B: `d,e,f`, clock `clk2`, result `q`. Synchronous read-first; coincident same-address writes flag `conflict`, A wins in this model only |
 | fixed_complex_multiply | (a + ib)(c + id), output `out,q`; signed fixed |
 | fixed_cordic | Unsigned 32-bit phase in turns on `a`; sine/cosine pair (`out=cos`, `q=sin`); 4–30 `iterations`, configurable `iterations_per_cycle` |
@@ -32,6 +32,15 @@ These are native, clocked IP models. Use `jem catalog` for available kinds, `jem
 | spi_slave | `a` response word, `b` MOSI, `sclk,cs_n` inputs, `miso` output; received word `out`, `valid,out_ready,overrun`; same width/mode; local `clk` oversamples serial pins |
 
 UART and SPI are logical serial wire models, not electrical IO; SPI is MSB-first and slave clocking must resolve each external transition. CIC arithmetic wraps internally in a conservatively bounded integer accumulator (≤64 bits); output follows the declared rounding/overflow policy. DDS frequencies are determined by accepted input phase steps and sample times; no automatic anti-aliasing. The registered fixed IP from v0.7 also accepts optional synchronous `reset` and `enable`: reset clears history and flags, enable=0 holds state.
+
+Hold reset through at least one rising edge of each clock on dual-clock RAM
+and FIFOs. Each side resets its outputs on its own edge. RAM contents survive
+reset. Resetting both FIFO pointers discards queued words.
+
+For a directly connected SPI master and slave on the same fabric clock,
+use `half_period_cycles` of at least 2. At 1 the master samples MISO on the
+same edge on which the slave updates it and receives the previous bit.
+A faster slave clock can provide the intervening edge.
 
 ## Architecture tradeoffs
 

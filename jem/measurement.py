@@ -115,6 +115,9 @@ def acquire(sim,config,*,duration=None,sample_period=None,max_events=100000):
             raise ValidationError(f"{m['id']}: window contains no samples")
     check_decode(sim,b,decode)
     cap=100001
-    if dt is not None and ((d+dt-1)//dt+1)*(1+len(set(b.values())))>TRACE_CELLS:raise ValidationError("Measurement grid exceeds trace limit")
+    if dt is not None:
+        count=1+(d+dt-1)//dt
+        if count>cap or count*(1+len(b))>TRACE_CELLS:
+            raise ValidationError("Measurement grid exceeds trace limit")
     trace=sim.run(d,list(dict.fromkeys(b.values())),sample_period=dt,max_events=max_events,max_samples=cap)
     return trace,evaluate(config,trace)

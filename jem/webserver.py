@@ -217,9 +217,9 @@ class Workspace:
                 self.trace=result["trace"]
                 return {**result,"final":self.sim.state()}
             if action=="spectrum":
-                from .instrument import sample,spectrum
+                from .instrument import sample_spectrum
                 period=body.get("period","10ns")
-                return {"bins":spectrum(sample(self.sim,body["signal"],period,body.get("count",1024),20000),period),"final":self.sim.state()}
+                return {"bins":sample_spectrum(self.sim,body["signal"],period,body.get("count",1024),20000),"final":self.sim.state()}
             if action=="registers":return {"registers":self.sim.registers(),"transactions":self.sim.transactions(),"final":self.sim.state()}
             if action=="transact":
                 result=self.sim.transact(body["bus"],body["op"],body["address"],body.get("value",0))

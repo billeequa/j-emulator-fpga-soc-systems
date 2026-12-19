@@ -301,6 +301,33 @@ class Project:
         self.data["connections"]=[c for c in old if c["to"]!=dest]
         if len(old)==len(self.data["connections"]): raise ValidationError(f"No connection to {dest}")
         return self
+    def referenced_sources(self,*,allow_missing=False):
+        """Yield project-relative source names and paths, including nested definitions."""
+        pending=list(self.data["nodes"])
+        expanded=set()
+        while pending:
+            node=pending.pop()
+            if not isinstance(node,dict) or not isinstance(node.get("params"),dict):
+                continue
+            name=node["params"].get("source")
+            if not name:continue
+            try:
+                path=safe_source(self.root,name)
+            except ValidationError:
+                if allow_missing:continue
+                raise
+            yield name,path
+            if node.get("kind")!="subsystem" or path in expanded:continue
+            expanded.add(path)
+            # An unfinished draft may have an invalid component. Elaboration
+            # handles its diagnostics; the component file itself still counts.
+            try:
+                definition=json.loads(path.read_text())
+            except ValueError:
+                continue
+            if isinstance(definition,dict) and isinstance(definition.get("nodes"),list):
+                pending.extend(definition["nodes"])
+
     def clone(self,destination):
         """Create an independent project directory with ordinary source files.
         Copy authored workspace trees and any explicitly referenced legacy files.
@@ -316,14 +343,11 @@ class Project:
             if src.is_dir():
                 if any(x.is_symlink() for x in src.rglob("*")):raise ValidationError(f"Clone does not follow symlinks in {name}")
                 shutil.copytree(src,dest.parent/name,ignore=shutil.ignore_patterns("__pycache__","*.pyc","*.so","*.dll","*.dylib"),symlinks=False)
-        for n in self.data["nodes"]:
-            source=n["params"].get("source")
-            if source:
-                src=safe_source(self.root,source)
-                target=dest.parent/Path(source)
-                if not target.resolve().is_relative_to(dest.parent):raise ValidationError("Source path escapes clone")
-                target.parent.mkdir(parents=True,exist_ok=True)
-                if not target.exists():shutil.copy2(src,target)
+        for source,src in self.referenced_sources():
+            target=dest.parent/Path(source)
+            if not target.resolve().is_relative_to(dest.parent):raise ValidationError("Source path escapes clone")
+            target.parent.mkdir(parents=True,exist_ok=True)
+            if not target.exists():shutil.copy2(src,target)
         clone=Project(dest,self.data)
         clone.data["name"]=dest.parent.name
         clone.data["revision"]=0

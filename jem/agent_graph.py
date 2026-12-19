@@ -194,13 +194,14 @@ def fingerprint(project):
     import hashlib
     from .accuracy import digest_json
     root=project.root;files={}
-    def add(path):
+    def add(path,explicit=False):
         if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):return
-        if any(part in ("__pycache__","runs","build",".git",".jem-build") for part in path.relative_to(root).parts) or path.suffix in (".pyc",".so",".dll",".dylib"):return
+        if not explicit and (any(part in ("__pycache__","runs","build",".git",".jem-build") for part in path.relative_to(root).parts) or path.suffix in (".pyc",".so",".dll",".dylib")):return
         with path.open("rb") as f:files[path.relative_to(root).as_posix()]=hashlib.file_digest(f,"sha256").hexdigest()
     for kind in ("src","components","targets","experiments","layouts"):
         for path in (root/kind).rglob("*"):add(path)
-    for n in project.data["nodes"]:
-        if source:=n["params"].get("source"):add(root/source)
+    # Explicit dependencies can be outside the standard folders.
+    for _,path in project.referenced_sources(allow_missing=True):
+        if path.relative_to(root).as_posix() not in files:add(path,explicit=True)
     return {"project_sha256":digest_json(project.data),"authored_files":dict(sorted(files.items())),"revision":project.data["revision"],
             "scope":"saved graph and authored files; excludes runtime state and external dependencies"}
