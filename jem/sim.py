@@ -1,5 +1,6 @@
 """ctypes binding to the native event kernel."""
 import ctypes as ct
+import hashlib
 import time
 import csv
 import importlib.util
@@ -40,6 +41,7 @@ class Simulation:
         self.errors=[]; self.keep=[]; self.handle=None;self.last_run=None
         self.profile_enabled=False;self.profile_data={}
         self.identity=identity(project,policy);self.state_hooks={}
+        self.project_root=project.root
         if record and replay is not None:raise ValidationError("Choose recording or replay")
         self.journal=Journal(replay) if record or replay is not None else None
         self._recording_action=False
@@ -269,7 +271,14 @@ class Simulation:
             if python:
                 spec=importlib.util.spec_from_file_location(f"jem_plugin_{len(self.keep)}",path)
                 if not spec or not spec.loader:raise ValidationError(f"Cannot load {path.name}")
-                mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+                # An equal-length edit within the same second can reuse stale
+                # timestamp bytecode. Execute the exact bytes we verify here.
+                source=path.read_bytes()
+                key=path.relative_to(self.project_root).as_posix()
+                if hashlib.sha256(source).hexdigest()!=self.identity["project"]["authored_files"].get(key):
+                    raise ValidationError(f"{key}: Python model changed during build")
+                mod=importlib.util.module_from_spec(spec)
+                exec(compile(source,str(path),"exec",dont_inherit=True),mod.__dict__)
                 f=getattr(mod,"evaluate",None)
                 if not callable(f):raise ValidationError(f"{path.name}: missing evaluate(a,b,time_ps,old,param)")
                 self._model_state(n,mod,python=True)

@@ -1,9 +1,17 @@
 """Small, deterministic regressions for simulation and analysis boundaries."""
+import hashlib
+import json
+import os
 from pathlib import Path
+import py_compile
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from jem import Project
+from jem import Project, ValidationError
+from jem.agent_edit import apply
+from jem.repro import read, replay
 
 
 class SimulationBoundaryTests(unittest.TestCase):
@@ -82,6 +90,76 @@ class SimulationBoundaryTests(unittest.TestCase):
             self.assertEqual(s.peek("fifo.ready"), 0)
             s.run("5ns", trace=False)
             self.assertEqual(s.peek("fifo.ready"), 1)
+
+    def test_same_size_python_edit(self):
+        p = Project.new(self.root).add("clock", "clk").add("real_constant", "z")
+        p.add("python_state", "model", source="model.py", checkpoint="stateless")
+        p.connect("clk.out","model.clk").connect("z.out","model.a").connect("z.out","model.b")
+        path = self.root / "model.py"
+        def edit(step):
+            path.write_text(f"def evaluate(a,b,t,old,p): return old + {step}\n")
+            os.utime(path, (1700000000, 1700000000))
+
+        with patch.object(sys, "pycache_prefix", str(self.root / "cache")):
+            edit(1)
+            py_compile.compile(str(path), doraise=True,
+                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+            edit(2)
+            with p.build(trust=True) as warm:
+                self.assertEqual(warm.identity["project"]["authored_files"]["model.py"],
+                                 hashlib.sha256(path.read_bytes()).hexdigest())
+                warm.step("clk")
+                warm.save_checkpoint(self.root/"checkpoint.json")
+                warm.step("clk")
+                actual = warm.peek("model")
+        with patch.object(sys, "pycache_prefix", str(self.root / "fresh")):
+            with p.build(trust=True) as cold, p.build(trust=True) as resumed:
+                cold.step("clk", 2)
+                resumed.restore_checkpoint(self.root/"checkpoint.json")
+                resumed.step("clk")
+                self.assertEqual((actual, cold.peek("model"), resumed.peek("model")), (4,4,4))
+
+    def nested_waveform(self):
+        p = Project.new(self.root).add("subsystem", "unit", source="components/u.json").save()
+        (self.root/"data").mkdir()
+        csv = self.root/"data/stimulus.csv"
+        csv.write_text("time_ps,value\n0,0\n1000,1\n2000,2\n")
+        definition = {"schema":1, "connections":[], "ports":{"inputs":{}, "outputs":{"out":"x.out"}},
+                      "nodes":[{"id":"x", "kind":"waveform", "params":{"source":"data/stimulus.csv"}}]}
+        (self.root/"components/u.json").write_text(json.dumps(definition))
+        return p, csv
+
+    def test_clone_and_staging_include_nested_input(self):
+        p, csv = self.nested_waveform()
+        with tempfile.TemporaryDirectory() as dest:
+            with self.subTest(operation="clone"):
+                q = p.clone(Path(dest)/"copy")
+                q.check("strict")
+                self.assertEqual((q.root/"data/stimulus.csv").read_bytes(), csv.read_bytes())
+            with self.subTest(operation="stage"):
+                op = {"op":"attach", "source":str(csv), "destination":"src/note.csv"}
+                r = apply(p.root, {"operations":[op]}, dry_run=True)
+                self.assertTrue(r["validation"]["valid"])
+                self.assertFalse((p.root/"src/note.csv").exists())
+
+    def test_checkpoint_pins_nested_input(self):
+        p, csv = self.nested_waveform()
+        ckpt, record = self.root/"runs/c.json", self.root/"runs/r.json"
+        with p.build() as s:
+            s.run("500ps")
+            s.save_checkpoint(ckpt)
+            s.run("1ns")
+            self.assertEqual(s.peek("unit.out"), 1)
+        with p.build(record=True) as s:
+            s.run("500ps")
+            s.save_record(record)
+        csv.write_text("time_ps,value\n0,0\n1000,5\n2000,6\n")
+        with p.build() as s:
+            with self.assertRaisesRegex(ValidationError, "identity mismatch"):
+                s.restore_checkpoint(ckpt)
+            self.assertEqual(s.time_ps, 0)
+        with self.assertRaisesRegex(ValidationError, "identity mismatch"):
+            replay(p, read(record, "record"))
 
 
 if __name__ == "__main__":

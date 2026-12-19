@@ -19,7 +19,10 @@ schema 1, kind, payload, and an SHA-256 corruption check; file replacement is
 atomic. They are limited to 64 MiB; checkpoint arrays contain explicit native
 words, not raw pointers or a pickle. Engine version and source hashes, project
 revision and authored-file hashes, policy, host OS/architecture/Python/byte
-order and compiler command/version identity are pinned. A changed identity is rejected.
+order and compiler command/version identity are pinned. This includes explicit
+project-relative sources referenced by nested subsystem definitions.
+Direct Python callbacks execute the source bytes checked against the recorded
+hash. A changed identity is rejected.
 This is deliberately same-build/host replay, not a portable archival format.
 Compiler identity is not a cryptographic identity of every toolchain binary;
 untracked dependencies and external programs are not captured. Manifests
