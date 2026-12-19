@@ -33,6 +33,16 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
 
+## Corrections since v0.8.4
+
+- Widen Verilog concatenation operands before shifting. Apply synchronous
+  reset on each storage port's clock. Keep the final ambiguous SPI sample
+  when modes 1 and 3 deselect on that edge.
+- Include nested sources in fingerprints, clones and batch staging. Load direct Python
+  callbacks from verified source bytes. Reject invalid FFT lengths and
+  oversized uniform measurement grids before advancing time.
+- Regression cases live in `tests/test_simulation_boundaries.py`.
+
 ## v0.8.4 verification
 
 - 129 automated tests and independent numerical accuracy suite passed.

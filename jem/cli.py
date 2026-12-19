@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, ticks, catalog_info
 from .sim import export_csv
-from .instrument import capture, sample, spectrum
+from .instrument import sample_spectrum
 from .accuracy import verify, numerical_report
 from .benchmark import benchmark
 from . import __version__
@@ -262,7 +262,7 @@ def main(argv=None):
                     if a.csv and result["trace"]:export_csv(a.csv,result["trace"])
             elif a.command=="spectrum":
                 with p.build(trust=a.trust) as s:
-                    result={"signal":a.signal,"period_ps":ticks(a.period),"bins":spectrum(sample(s,a.signal,a.period,a.count),a.period)}
+                    result={"signal":a.signal,"period_ps":ticks(a.period),"bins":sample_spectrum(s,a.signal,a.period,a.count)}
             elif a.command=="experiment":
                 from .experiment import experiment
                 result=experiment(p,json.loads(Path(a.definition).read_text()),trust=a.trust);exit_code=0 if result["passed"] else 1

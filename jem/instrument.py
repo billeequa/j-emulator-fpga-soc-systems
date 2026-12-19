@@ -46,10 +46,19 @@ def sample(sim,signal,period,count,max_events=100000):
     trace=sim.run((count-1)*dt,[signal],max_events=max_events,sample_period=dt,max_samples=count)
     return [row[signal] for row in trace]
 
+def _check_fft_count(n):
+    if type(n)!=int or n<2 or n>65536 or n&(n-1):
+        raise ValidationError("FFT requires a power-of-two count 2..65536")
+
+def sample_spectrum(sim,signal,period,count,max_events=100000):
+    """Check the requested grid before consuming simulation events."""
+    _check_fft_count(count)
+    return spectrum(sample(sim,signal,period,count,max_events),period)
+
 def fft(values):
     """Unnormalized complex FFT, radix two."""
     n=len(values)
-    if n<2 or n>65536 or n&(n-1):raise ValidationError("FFT requires a power-of-two count 2..65536")
+    _check_fft_count(n)
     a=[complex(v) for v in values]
     j=0
     for i in range(1,n):

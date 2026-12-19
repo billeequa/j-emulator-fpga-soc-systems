@@ -13,6 +13,7 @@ from jem import Project, ValidationError
 from jem.agent_edit import apply
 from jem.analysis import evaluate
 from jem.repro import read, replay
+from jem.webserver import Workspace
 
 
 class SimulationBoundaryTests(unittest.TestCase):
@@ -188,6 +189,21 @@ class SimulationBoundaryTests(unittest.TestCase):
                 cut.append({**cut[-1], "time_ps":290000, "m.cs_n":1})
                 r = evaluate(cfg, cut)["protocol"]
                 self.assertEqual((r["total_words"], r["partial_words"]), (0, 1))
+
+    def test_invalid_acquisitions_keep_session_time(self):
+        p = Project.new(self.root).add("clock","clk",period="4ns").add("counter","n",width=8)
+        p.connect("clk.out","n.clk").save()
+        cfg = {"bindings":{"x":"n"}, "measurements":[{"id":"m","metric":"rms","expression":"x"}]}
+        for action, args in (("spectrum",{"count":7, "period":"10ns", "signal":"n"}),
+                             ("measure",{"duration":"100001ps", "sample_period":"1ps",
+                                         "max_events":200000, "definition":cfg})):
+            with self.subTest(action=action):
+                w = Workspace(p.root)
+                self.addCleanup(w.close)
+                w.dispatch("run", {"duration":"10ns","probes":["n"]})
+                with self.assertRaises(ValidationError):
+                    w.dispatch(action, args)
+                self.assertEqual(w.sim.time_ps, 10000)
 
 
 if __name__ == "__main__":
