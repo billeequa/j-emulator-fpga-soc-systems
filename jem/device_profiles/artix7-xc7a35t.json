@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "name": "Artix-7 XC7A35T",
+  "resources": {"logic":20800,"registers":41600,"dsp":90,"ram_bits":1843200,"ram_blocks":50,"io_pins":null,"clock_domains":null},
+  "ram_block_bits":36864,
+  "resource_model":{"logic_unit":"6-input LUT (approximate budget mapping)","dsp_operand_bits":[25,18],"dsp_unit":"DSP48E1 slice","ram_shapes":[[32768,1],[16384,2],[8192,4],[4096,9],[2048,18],[1024,36]],"ram_dual_shapes":[[32768,1],[16384,2],[8192,4],[4096,9],[2048,18],[1024,36]]},
+  "device_info":{"vendor":"AMD/Xilinx","family":"Artix-7","part":"XC7A35T","catalog_revision":"DS180, UG474 v1.9, UG473 v1.14","sources":["https://docs.amd.com/api/khub/documents/2LByHkO~nSZXcei2D55fTg/content","https://docs.amd.com/r/en-US/ug474_7Series_CLB/7-Series-FPGA-CLB-Resources","https://docs.amd.com/api/khub/documents/9gZGbqBxtlKXxBfkBt~lAg/content"],"notes":"Full 36 Kbit BRAM units (no half-block packing), conservative common port shapes. Package-specific IO not specified."}
+}

@@ -88,8 +88,20 @@ for _kind,_ports in {
     **{k:["a","clk"] for k in ("fixed_cast","fixed_from_real","fixed_negate","fixed_abs","fixed_sqrt","fixed_fir","fixed_iir")},
     **{k:["a","b","clk"] for k in ("fixed_add","fixed_subtract","fixed_multiply","fixed_divide")},
     "fixed_pi":["a","b","c","clk"],
-}.items():CATALOG[_kind]=(79,_ports,"fpga")
-KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32,"_expression":52,"_pack":52,"_state_view":56,"_rf_view":75,"_tcp_view":77,"_fixed":79,"_fixed_view":80}
+}.items():CATALOG[_kind]=(79,_ports+ (["reset","enable"] if "clk" in _ports else []),"fpga")
+# Stream port declarations share the native ABI; detailed metadata lives in stream.py.
+# Importing here is safe only after ValidationError is defined; stream.py also needs
+# project numeric helpers, so the static declaration is deliberately small.
+for _kind,_ports in {
+    **{k:["a","valid","out_ready","clk","reset"] for k in ("stream_register","stream_fifo","fixed_cordic","fixed_dds","fixed_cic_decimate","fixed_cic_interpolate","stream_fir","fixed_pid")},
+    "dual_clock_fifo":["a","valid","out_ready","clk","clk2","reset"],
+    "dual_port_ram":["a","b","c","d","e","f","clk","clk2","reset"],
+    "fixed_complex_multiply":["a","b","c","d","valid","out_ready","clk","reset"],
+    "stream_fft":["a","b","valid","out_ready","clk","reset"],
+    "uart_tx":["a","valid","clk","reset"],"uart_rx":["a","out_ready","clk","reset"],
+    "spi_master":["a","b","valid","out_ready","clk","reset"],"spi_slave":["a","b","sclk","cs_n","out_ready","clk","reset"],
+}.items():CATALOG[_kind]=(81,_ports,"fpga")
+KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32,"_expression":52,"_pack":52,"_state_view":56,"_rf_view":75,"_tcp_view":77,"_fixed":79,"_fixed_view":80,"_stream":81,"_stream_view":82}
 PROFILES = {
     "unconstrained": {"logic": None, "registers": None, "dsp": None, "ram_bits": None},
     "small": {"logic": 25000, "registers": 25000, "dsp": 64, "ram_bits": 524288},
@@ -107,6 +119,8 @@ def catalog_info():
     result={k:{"ports":v[1],"workspace":v[2],"outputs":["out","level","empty","full"] if k=="fifo" else [] if k=="subsystem" else ["out",*extra_outputs(k,{})]} for k,v in CATALOG.items()}
     from .fixed import KINDS,outputs
     for k in KINDS:result[k].update(outputs=["out",*outputs(k)],dynamic_ports=True)
+    from .stream import OUTPUTS
+    for k,ports in OUTPUTS.items():result[k].update(outputs=["out",*ports],dynamic_ports=True,optional_ports=["reset"])
     result["tcp_component"].update(ports=["a","clk"],dynamic_ports=True)
     return result
 
@@ -193,6 +207,14 @@ class Project:
         from .targets import resolve
         self.data["devices"][id]=resolve(self.root,profile)
         return self
+    def retarget_report(self,id,profile):
+        """Dry-run on a private config copy; no saved project mutation."""
+        candidate=Project(self.path,self.data).retarget(id,profile)
+        report=candidate.check("advisory")
+        used,limits=report["resources"][id],report["limits"][id]
+        conflicts=[{"resource":k,"estimated":v,"limit":limits[k]} for k,v in used.items() if limits.get(k) is not None and v>limits[k]]
+        return {"device":id,"before":self.data["devices"][id],"after":candidate.data["devices"][id],
+                "fits_estimated_budget":not conflicts,"conflicts":conflicts,"report":report}
     def add(self,kind,id,**params):
         if kind not in CATALOG or not INDEX.fullmatch(id) or any(n["id"]==id for n in self.data["nodes"]):
             raise ValidationError(f"Invalid or duplicate component {id}: {kind}")

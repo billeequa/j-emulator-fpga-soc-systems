@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.7.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.8.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -30,11 +30,11 @@ demo/
   components/            # reusable subsystem JSON
   targets/               # versioned device/resource manifests
   experiments/           # experiment scripts
-  layouts/               # additional views (reserved)
+  layouts/               # saved instruments and views
   runs/                  # output (not authored source)
 ```
 
-Create, edit or copy a project using the CLI, Python or ordinary file tools. The browser edits the same JSON and source files, and detects stale edits. Structural saves reset the running simulation. Choose a synthetic FPGA profile or customize its resource limits; independently clock any device.
+Create, edit or copy a project using the CLI, Python or ordinary file tools. The browser edits the same JSON and source files, and detects stale edits. Structural saves reset the running simulation. Choose a synthetic or named FPGA profile, or customize its resource limits; independently clock any device.
 
 ```sh
 python3 -m jem clone examples/storage working-copy
@@ -57,6 +57,7 @@ python3 -m jem check working-copy
 | `examples/extended` | Named HDL ports, bus taps, FIR, boot reset, custom target, state space |
 | `examples/rf_lab` | GHz signal source, clocked ADC/DAC, delay and mathematical instruments |
 | `examples/control_loop` | C/MMIO-tuned fixed-point PI, sampled ADC/DAC, plant and Python reference |
+| `examples/streaming_dsp` | Native DDS, dual-clock FIFO, framed FFT, parameterized HDL, device estimates and spectral reference |
 | `examples/tcp_lab` | Independent Python environment and processor over TCP, with modeled MMIO |
 
 ```sh
@@ -140,6 +141,20 @@ Fixed-point arithmetic supports explicit signed/unsigned Q formats (1–32 bits)
 
 The control example combines timed MMIO, sampled converters and a fixed-point controller with an independent Python floating-point reference. The experiment runner can report windowed comparison metrics and exact or tolerance-based pass/fail for each sweep case. See [fixed-point DSP and experiment API](docs/FIXED_DSP.md) for exact timing, format and numeric rules.
 
+## Streaming hardware and device selection
+
+```sh
+python3 -m jem check examples/streaming_dsp --policy strict
+python3 -m jem retarget examples/streaming_dsp fpga0 devices/artix7-xc7a35t.json --dry-run
+python3 -m jem plot examples/streaming_dsp examples/streaming_dsp/layouts/fft_output.json
+PYTHONPATH=. python3 examples/streaming_dsp/experiments/reference.py
+python3 -m jem serve examples/streaming_dsp
+```
+
+Sixteen new native blocks implement ready/valid streams, single- and dual-clock FIFOs, dual-port RAM, complex multiplication, CORDIC/DDS, CIC rate conversion, resource-shared FIR and framed FFT, PID, UART and SPI. Configurable arithmetic parallelism changes modeled compute latency and resource estimates. The example crosses independent clock domains and compares completed spectra to an analytic reference and the reference scheduler.
+
+Import multi-output, parameterized Verilog with signed expressions, internal nets and registers, continuous assignments and rising-edge nonblocking control flow. Module outputs and internal signals are individually probeable. The built-in Cyclone V SX and Artix-7 profiles provide pinned resource limits, multiplier dimensions and RAM shape estimates alongside custom targets. Use a dry-run retarget to compare resource fit without altering a project. See [streaming IP](docs/STREAMING.md) and [HDL and device profiles](docs/HDL_TARGETS.md).
+
 ## Engineering principles
 
 Keep the platform lightweight, well built and concise. Build every part where it belongs: deterministic high-rate execution in C, parsing and project semantics in Python, and presentation in the browser. CLI and browser share project operations; native model sources remain independent files. Prefer small focused modules, explicit interfaces, tests, and no unnecessary dependencies. Extend the existing architecture incrementally rather than rewriting working code solely for structure.
@@ -148,4 +163,4 @@ Bit vectors use familiar HDL-style declarations and Quartus-style taps: e.g. `wi
 
 ## Scope
 
-The simulator models digital logic and timed transactions, not physical FPGA placement/routing or ARM instructions. C tasks run natively at modeled intervals, and Verilog support is a small, explicitly validated subset. The resource estimates are synthetic, not synthesis results. See [status](IMPLEMENTATION.md) for what is implemented and what remains.
+The simulator models digital logic and timed transactions, not physical FPGA placement/routing or ARM instructions. C tasks run natively at modeled intervals, and Verilog support is an explicitly validated, two-state subset. Device-aware resource estimates are advisory budgets, not synthesis or timing results. See [status](IMPLEMENTATION.md) for what is implemented and what remains.

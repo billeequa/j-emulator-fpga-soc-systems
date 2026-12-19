@@ -1,0 +1,8 @@
+{
+  "schema":1,
+  "name":"FFT output and frame synchronization",
+  "mode":"plot",
+  "duration":"6us",
+  "bindings":{"i":"i_bin","q":"q_bin","valid":"fft.valid","last":"fft.last","frames":"monitor.frames"},
+  "traces":[{"expression":"hypot(i,q)*valid","label":"Valid magnitude"},{"expression":"valid","label":"Output valid","style":"step"},{"expression":"last","label":"Frame end","style":"step"},{"expression":"frames","label":"Completed frames","style":"step"}]
+}

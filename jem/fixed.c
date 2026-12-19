@@ -112,6 +112,11 @@ static uint64_t fixed_compute(Sim *s,size_t i,uint64_t av,uint64_t bv){
     Node *n=&s->nodes[i];Storage *m=&s->storage[i];const uint64_t *t=n->table;
     uint64_t f=t[1],af=t[2],bf=t[3],out=0;unsigned round=t[4],wrap=t[5],flags=Q_VALID;
     unsigned delay=t[6]?t[6]-1:0,taps=t[7];
+    if(n->clk>=0&&value(s,n->reset)){
+        memset(m->words,0,m->depth*sizeof *m->words);m->aux=m->held_a=m->held_b=0;m->read=m->write=m->count=0;
+        mark(s,i);return n->init;
+    }
+    if(n->clk>=0&&n->enable>=0&&!value(s,n->enable))return s->v[i];
     Qint a=qdecode(av,af),b=qdecode(bv,bf),z=a;int frac=qf(af);
     switch(t[0]){
     case Q_BITS:out=av;break;

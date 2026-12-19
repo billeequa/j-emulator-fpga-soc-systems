@@ -23,7 +23,7 @@ EXT_CB=ct.CFUNCTYPE(None,ct.POINTER(U),U,ct.POINTER(U))
 REAL_CB=ct.CFUNCTYPE(ct.c_double,ct.c_double,ct.c_double,U,ct.c_double,ct.c_double)
 class Node(ct.Structure):
     _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),("c",ct.c_int),("d",ct.c_int),("input_width",ct.c_int),("frac_bits",ct.c_int),("is_real",ct.c_int),
-              ("mask",U),("init",U),("param",U),("period",U),("first",U),("half",U),("half_rem",U),("half_den",U),("first_rem",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB),("expr_fn",EXPR_CB),("table",ct.POINTER(U)),("coefficient",ct.c_double),("external",EXT_CB)]
+              ("mask",U),("init",U),("param",U),("period",U),("first",U),("half",U),("half_rem",U),("half_den",U),("first_rem",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB),("expr_fn",EXPR_CB),("table",ct.POINTER(U)),("coefficient",ct.c_double),("external",EXT_CB),("reset",ct.c_int),("enable",ct.c_int),("clk2",ct.c_int)]
 def bits(v): return struct.unpack("=Q",struct.pack("=d",v))[0]
 def real(v): return struct.unpack("=d",struct.pack("=Q",v))[0]
 
@@ -104,7 +104,11 @@ class Simulation:
                 if lowered in ("_expression","_pack"):
                     expr_fn=EXPR_CB((f"expr_{i}",expr_lib));self.keep.append(expr_fn)
                 if "table" in n:
-                    table=(U*len(n["table"]))(*n["table"]);self.keep.append(table)
+                    config=n["table"]
+                    if lowered=="_stream":
+                        from .stream import INPUTS
+                        config=[*config[:12],*[p.get(port,2**64-1) for port in INPUTS],*config[12:]]
+                    table=(U*len(config))(*config);self.keep.append(table)
                 external=EXT_CB()
                 if k=="tcp_component":
                     external=self._tcp_component(n);self.keep.append(external)
@@ -122,7 +126,7 @@ class Simulation:
                     elif n["type"]=="real": real_fn=cb
                     else: fn=cb
                 arr[i]=Node(KERNEL_IDS[lowered],p.get("a",-1),p.get("b",-1),p.get(n.get("clock_port"),-1),p.get("irq",p.get("c",-1)),p.get("reset",p.get("d",-1)),n.get("input_width",0),n.get("frac_bits",0),int(n["type"]=="real"),
-                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),n.get("half",0),n.get("half_rem",0),n.get("half_den",1),n.get("first_rem",0),fn,real_fn,task_fn,expr_fn,table,n.get("coefficient",0),external)
+                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),n.get("half",0),n.get("half_rem",0),n.get("half_den",1),n.get("first_rem",0),fn,real_fn,task_fn,expr_fn,table,n.get("coefficient",0),external,p.get("reset",-1),p.get("enable",-1),p.get(n.get("clock2_port"),-1))
             order=(ct.c_size_t*len(self.order))(*self.order)
             # Dependency lists include every input, not just the common a/b pins.
             downstream=[[] for _ in self.nodes]
@@ -254,12 +258,13 @@ class Simulation:
         return real(v) if n["type"]=="real" else v
     def state(self):
         from .fixed import decode,outputs
+        from .stream import OUTPUTS as stream_outputs
         fixed={}
         for n in self.nodes:
             if "fixed_format" not in n:continue
             key=n["id"];raw=self.peek(key);fmt=n["fixed_format"]
             fixed[key]={"raw":raw,"value":float(decode(raw,fmt)),"format":fmt,
-                        "flags":{flag:bool(self.peek(key+"."+flag)) for flag in outputs(n["kind"])}}
+                        "flags":{flag:bool(self.peek(key+"."+flag)) for flag in (outputs(n["kind"]) or [v for v in stream_outputs.get(n["kind"],[]) if v in ("valid","overflow","inexact")])}}
         return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in (*self.ids,*self.aliases)},
                 "fixed_values":fixed,"tasks":{k:dict(v) for k,v in self.tasks.items()}}
     def set(self,id,value):

@@ -81,13 +81,15 @@ class Workspace:
             finally:
                 if os.path.exists(tmp):os.unlink(tmp)
             p.save();self.close();return {"hash":hashlib.sha256(raw).hexdigest(),"revision":p.data["revision"]}
-        if action=="save":
+        if action=="save" or (action=="check" and "project" in body):
             data=body["project"]
             if data.get("revision")!=p.data.get("revision"): raise ValidationError("Project changed on disk; reload before saving")
             # Incomplete graphs are valid drafts; basic shape must still be valid.
             if data.get("schema")!=1 or not isinstance(data.get("nodes"),list) or not isinstance(data.get("connections"),list) or not isinstance(data.get("devices"),dict):
                 raise ValidationError("Invalid project document")
-            p=Project(self.path,data); p.save(); self.close(); return p.data
+            p=Project(self.path,data)
+            if action=="check":return p.check()
+            p.save(); self.close(); return p.data
         if action in ("source_read","source_write"):
             node=next((n for n in p.data["nodes"] if n["id"]==body.get("node")),None)
             if node is None:raise ValidationError("Unknown node")

@@ -25,7 +25,7 @@ def readval(s):
     except json.JSONDecodeError: return s
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.6")
+    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.8")
     sub=parser.add_subparsers(dest="command",required=True)
     p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",default="unconstrained"); p.add_argument("--demo",action="store_true")
     p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
@@ -43,7 +43,7 @@ def main(argv=None):
     p=sub.add_parser("disconnect"); p.add_argument("path"); p.add_argument("destination")
     p=sub.add_parser("connect"); p.add_argument("path"); p.add_argument("source"); p.add_argument("destination")
     p=sub.add_parser("device"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile")
-    p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile")
+    p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile");p.add_argument("--dry-run",action="store_true")
     p=sub.add_parser("check",aliases=["resources"]); p.add_argument("path"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--transactions",action="store_true"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p.add_argument("--engine",choices=["auto","native","reference"],default="auto")
@@ -68,7 +68,8 @@ def main(argv=None):
         elif a.command=="benchmark":
             result=benchmark(a.cycles,a.repeats);exit_code=0 if result["passed"] else 1
         elif a.command=="catalog":
-            result={"blocks":catalog_info(),"profiles":PROFILES}
+            from .targets import builtin_catalog
+            result={"blocks":catalog_info(),"profiles":PROFILES,"devices":builtin_catalog()}
         elif a.command=="new":
             if manifest_path(a.path).exists(): raise ValidationError("Project already exists")
             p=demo(a.path,a.profile) if a.demo else Project.new(a.path,a.profile)
@@ -112,7 +113,11 @@ def main(argv=None):
             elif a.command=="disconnect": p.disconnect(a.destination).save(); result=p.data
             elif a.command=="connect": p.connect(a.source,a.destination).save(); result=p.data
             elif a.command=="device": p.add_device(a.id,a.profile).save(); result=p.data
-            elif a.command=="retarget": p.retarget(a.id,a.profile).save(); result=p.data
+            elif a.command=="retarget":
+                if a.dry_run:
+                    result=p.retarget_report(a.id,a.profile)
+                    exit_code=0 if result["fits_estimated_budget"] else 1
+                else:p.retarget(a.id,a.profile).save();result=p.data
             elif a.command in ("check","resources"): result=p.check(a.policy)
             elif a.command=="capture":
                 with p.build(trust=a.trust) as s:

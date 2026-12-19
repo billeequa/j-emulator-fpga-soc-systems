@@ -1,0 +1,491 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "streaming_dsp",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "Cyclone V SX 5CSXFC6D6F31C6",
+      "target": "devices/cyclone-v-sx-c6.json",
+      "resources": {
+        "logic": 41509,
+        "registers": 166036,
+        "dsp": 224,
+        "ram_bits": 5263360,
+        "ram_blocks": 514,
+        "io_pins": 288,
+        "clock_domains": null
+      },
+      "ram_block_bits": 10240,
+      "resource_model": {
+        "logic_unit": "ALM (approximate budget mapping)",
+        "dsp_operand_bits": [
+          18,
+          18
+        ],
+        "dsp_unit": "18x18 multiplier position",
+        "ram_shapes": [
+          [
+            8192,
+            1
+          ],
+          [
+            4096,
+            2
+          ],
+          [
+            2048,
+            5
+          ],
+          [
+            1024,
+            10
+          ],
+          [
+            512,
+            20
+          ],
+          [
+            256,
+            40
+          ]
+        ],
+        "ram_dual_shapes": [
+          [
+            8192,
+            1
+          ],
+          [
+            4096,
+            2
+          ],
+          [
+            2048,
+            5
+          ],
+          [
+            1024,
+            10
+          ],
+          [
+            512,
+            20
+          ]
+        ]
+      },
+      "device_info": {
+        "vendor": "Altera",
+        "family": "Cyclone V SX",
+        "part": "5CSXFC6D6F31C6",
+        "board_example": "DE10-Standard (same fabric part)",
+        "hps": "dual Cortex-A9; not emulated at instruction level",
+        "catalog_revision": "2015 reference manual plus 2023 memory handbook",
+        "sources": [
+          "https://cdrdv2-public.intel.com/654687/rm_cv_soc_dev_board.pdf",
+          "https://cdrdv2-public.intel.com/666995/cv_5v2-683375-666995.pdf",
+          "https://www.terasic.com.tw/cgi-bin/page/archive.pl?CategoryNo=165&Language=English&No=1081&PartNo=2"
+        ],
+        "notes": "M10K only; no MLAB budget, pin assignment, HPS resources or timing closure. DSP budget counts 18-bit multiplier positions, not physical DSP blocks."
+      }
+    },
+    "fpga1": {
+      "profile": "Artix-7 XC7A35T",
+      "target": "devices/artix7-xc7a35t.json",
+      "resources": {
+        "logic": 20800,
+        "registers": 41600,
+        "dsp": 90,
+        "ram_bits": 1843200,
+        "ram_blocks": 50,
+        "io_pins": null,
+        "clock_domains": null
+      },
+      "ram_block_bits": 36864,
+      "resource_model": {
+        "logic_unit": "6-input LUT (approximate budget mapping)",
+        "dsp_operand_bits": [
+          25,
+          18
+        ],
+        "dsp_unit": "DSP48E1 slice",
+        "ram_shapes": [
+          [
+            32768,
+            1
+          ],
+          [
+            16384,
+            2
+          ],
+          [
+            8192,
+            4
+          ],
+          [
+            4096,
+            9
+          ],
+          [
+            2048,
+            18
+          ],
+          [
+            1024,
+            36
+          ]
+        ],
+        "ram_dual_shapes": [
+          [
+            32768,
+            1
+          ],
+          [
+            16384,
+            2
+          ],
+          [
+            8192,
+            4
+          ],
+          [
+            4096,
+            9
+          ],
+          [
+            2048,
+            18
+          ],
+          [
+            1024,
+            36
+          ]
+        ]
+      },
+      "device_info": {
+        "vendor": "AMD/Xilinx",
+        "family": "Artix-7",
+        "part": "XC7A35T",
+        "catalog_revision": "DS180, UG474 v1.9, UG473 v1.14",
+        "sources": [
+          "https://docs.amd.com/api/khub/documents/2LByHkO~nSZXcei2D55fTg/content",
+          "https://docs.amd.com/r/en-US/ug474_7Series_CLB/7-Series-FPGA-CLB-Resources",
+          "https://docs.amd.com/api/khub/documents/9gZGbqBxtlKXxBfkBt~lAg/content"
+        ],
+        "notes": "Full 36 Kbit BRAM units (no half-block packing), conservative common port shapes. Package-specific IO not specified."
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "source_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "10ns"
+      },
+      "x": 30,
+      "y": 40
+    },
+    {
+      "id": "fft_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "17ns"
+      },
+      "x": 30,
+      "y": 310
+    },
+    {
+      "id": "one",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "width": 1,
+        "value": 1
+      },
+      "x": 30,
+      "y": 190
+    },
+    {
+      "id": "phase_step",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "width": 32,
+        "value": 805306368
+      },
+      "x": 30,
+      "y": 450
+    },
+    {
+      "id": "boot_reset",
+      "kind": "power_reset",
+      "device": null,
+      "params": {
+        "release": "30ns"
+      },
+      "x": 30,
+      "y": 590
+    },
+    {
+      "id": "oscillator",
+      "kind": "fixed_dds",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12,
+        "iterations": 24,
+        "iterations_per_cycle": 8
+      },
+      "x": 260,
+      "y": 220
+    },
+    {
+      "id": "i_bits",
+      "kind": "fixed_to_bits",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12
+      },
+      "x": 500,
+      "y": 100
+    },
+    {
+      "id": "q_bits",
+      "kind": "fixed_to_bits",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12
+      },
+      "x": 500,
+      "y": 310
+    },
+    {
+      "id": "pair",
+      "kind": "concat",
+      "device": "fpga0",
+      "params": {
+        "width": 32,
+        "a_width": 16,
+        "b_width": 16
+      },
+      "x": 740,
+      "y": 220
+    },
+    {
+      "id": "crossing",
+      "kind": "dual_clock_fifo",
+      "device": "fpga1",
+      "params": {
+        "width": 32,
+        "depth": 16
+      },
+      "x": 980,
+      "y": 220
+    },
+    {
+      "id": "i_word",
+      "kind": "fixed_from_bits",
+      "device": "fpga1",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12
+      },
+      "x": 1220,
+      "y": 100
+    },
+    {
+      "id": "q_word",
+      "kind": "fixed_from_bits",
+      "device": "fpga1",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12
+      },
+      "x": 1220,
+      "y": 310
+    },
+    {
+      "id": "fft",
+      "kind": "stream_fft",
+      "device": "fpga1",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12,
+        "size": 16,
+        "butterflies_per_cycle": 2
+      },
+      "x": 1460,
+      "y": 220
+    },
+    {
+      "id": "i_bin",
+      "kind": "fixed_to_real",
+      "device": "fpga1",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12
+      },
+      "x": 1700,
+      "y": 100
+    },
+    {
+      "id": "q_bin",
+      "kind": "fixed_to_real",
+      "device": "fpga1",
+      "params": {
+        "width": 16,
+        "signed": true,
+        "fraction": 12
+      },
+      "x": 1700,
+      "y": 310
+    },
+    {
+      "id": "monitor",
+      "kind": "verilog_seq",
+      "device": "fpga1",
+      "params": {
+        "source": "src/fpga/frame_counter.v",
+        "parameters": {
+          "INDEX_BITS": 4
+        }
+      },
+      "x": 1700,
+      "y": 550
+    }
+  ],
+  "connections": [
+    {
+      "from": "source_clk.out",
+      "to": "oscillator.clk"
+    },
+    {
+      "from": "phase_step.out",
+      "to": "oscillator.a"
+    },
+    {
+      "from": "one.out",
+      "to": "oscillator.valid"
+    },
+    {
+      "from": "boot_reset.out",
+      "to": "oscillator.reset"
+    },
+    {
+      "from": "oscillator.out",
+      "to": "i_bits.a"
+    },
+    {
+      "from": "oscillator.q",
+      "to": "q_bits.a"
+    },
+    {
+      "from": "i_bits.out",
+      "to": "pair.a"
+    },
+    {
+      "from": "q_bits.out",
+      "to": "pair.b"
+    },
+    {
+      "from": "pair.out",
+      "to": "crossing.a"
+    },
+    {
+      "from": "source_clk.out",
+      "to": "crossing.clk"
+    },
+    {
+      "from": "fft_clk.out",
+      "to": "crossing.clk2"
+    },
+    {
+      "from": "boot_reset.out",
+      "to": "crossing.reset"
+    },
+    {
+      "from": "oscillator.valid",
+      "to": "crossing.valid"
+    },
+    {
+      "from": "crossing.ready",
+      "to": "oscillator.out_ready"
+    },
+    {
+      "from": "crossing.out[31..16]",
+      "to": "i_word.a"
+    },
+    {
+      "from": "crossing.out[15..0]",
+      "to": "q_word.a"
+    },
+    {
+      "from": "i_word.out",
+      "to": "fft.a"
+    },
+    {
+      "from": "q_word.out",
+      "to": "fft.b"
+    },
+    {
+      "from": "crossing.valid",
+      "to": "fft.valid"
+    },
+    {
+      "from": "fft.ready",
+      "to": "crossing.out_ready"
+    },
+    {
+      "from": "fft_clk.out",
+      "to": "fft.clk"
+    },
+    {
+      "from": "boot_reset.out",
+      "to": "fft.reset"
+    },
+    {
+      "from": "one.out",
+      "to": "fft.out_ready"
+    },
+    {
+      "from": "fft.out",
+      "to": "i_bin.a"
+    },
+    {
+      "from": "fft.q",
+      "to": "q_bin.a"
+    },
+    {
+      "from": "fft_clk.out",
+      "to": "monitor.clk"
+    },
+    {
+      "from": "boot_reset.out",
+      "to": "monitor.reset"
+    },
+    {
+      "from": "fft.valid",
+      "to": "monitor.valid"
+    },
+    {
+      "from": "one.out",
+      "to": "monitor.ready"
+    },
+    {
+      "from": "fft.last",
+      "to": "monitor.last"
+    }
+  ],
+  "buses": {}
+}

@@ -1,4 +1,4 @@
-# Fixed-point DSP (v0.7)
+# Fixed-point DSP (v0.8)
 
 ## Formats and interfaces
 
@@ -29,7 +29,7 @@ Rounding policies: **nearest_even**, **toward_zero**, **floor** (toward negative
 | `fixed_iir` | a, clk | First order: y[n] = b0·x[n] + b1·x[n−1] − a1·y[n−1]. `coefficients:[b0,b1,a1]`, `coefficient_format`; same input and output format; quantized |a1| < 1. Zero history initially. |
 | `fixed_pi` | a, b, c, clk | Error, Kp, discrete Ki (includes sample interval). Signed/unsigned formats; output must saturate. Products round to the output binary point before addition; integrated state saturates at output rails. Conditional anti-windup holds integral if its increment drives proposed output farther outside the rails. Integral starts at zero. |
 
-The PI is deliberately a simple discrete controller, not a dynamically retimed continuous controller. IIR recursion uses the most recent internal quantized result; extra pipeline stages delay **publication**, not the recursive internal state. Fixed input clocked state is sampled on rising edges. Stateful DSP requires `latency_cycles >= 1`; combinational arithmetic permits zero. A latency of L > 0 means L registered stages: sample at edge k, publish at edge k+L−1; a downstream register on that clock samples the published word on the following edge. New samples are accepted every edge (no backpressure). Bridge blocks other than `fixed_from_real` are combinational; use a cast for registered boundaries. Initial raw output defaults to zero (optional raw `initial` for registered blocks), history/integral initially zero; no live reset/enable handshake is implemented for these stateful blocks yet. Use project restart to reset state. This registered-stage convention differs from sampled ADC/DAC blocks, whose latency is explicitly an extra edge delay.
+The PI is deliberately a simple discrete controller, not a dynamically retimed continuous controller. IIR recursion uses the most recent internal quantized result; extra pipeline stages delay **publication**, not the recursive internal state. Fixed input clocked state is sampled on rising edges. Stateful DSP requires `latency_cycles >= 1`; combinational arithmetic permits zero. A latency of L > 0 means L registered stages: sample at edge k, publish at edge k+L−1; a downstream register on that clock samples the published word on the following edge. New samples are accepted every edge (no backpressure). Bridge blocks other than `fixed_from_real` are combinational; use a cast for registered boundaries. Initial raw output defaults to zero (optional raw `initial` for registered blocks), history/integral initially zero; registered blocks accept optional synchronous active-high reset (clears output/history/flags) and enable (holds state when low). Reset has priority. Ready/valid is available in the separate streaming library. This registered-stage convention differs from sampled ADC/DAC blocks, whose latency is explicitly an extra edge delay.
 
 Every nonconstant block exposes the following 1-bit ports; flags travel with pipeline outputs, not with input samples:
 
@@ -66,4 +66,4 @@ Each comparison yields sample count, maximum absolute/RMS/relative error, failed
 
 ## Next
 
-General fixed-point PID, complex fixed arithmetic/CORDIC, CIC and multi-rate streaming paths, full biquads and streaming FFT, hardware-style reset/enable/valid/ready, dual-clock storage, serial interfaces and wider accumulator formats remain follow-on items. Existing integer NCO/ROM, MAC, RAM/FIFO and valid bits can already be composed with explicit bit interfaces. Numerical validation must precede accelerated or reduced-rate models.
+The v0.8 [streaming library](STREAMING.md) adds fixed PID, complex arithmetic, CORDIC/DDS, CIC, resource-shared FIR and framed FFT, ready/valid flow control, dual-clock storage and serial IP. General biquads, wider fixed-point formats and continuous pipelined FFT architectures remain follow-on items. Existing integer NCO/ROM, MAC, RAM/FIFO and valid bits can already be composed with explicit bit interfaces. Numerical validation must precede accelerated or reduced-rate models.

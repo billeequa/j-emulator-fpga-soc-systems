@@ -31,6 +31,11 @@ class TestWeb(unittest.TestCase):
                     with urlopen(request,timeout=10) as r:return json.load(r)["result"]
                 project=json.loads(get("/api/project"))["result"]["project"]
                 self.assertTrue(post("check",{})["resources"])
+                before=path.read_bytes()
+                draft=json.loads(json.dumps(project))
+                draft["devices"]["fpga0"]["resources"]["logic"]=1
+                self.assertTrue(post("check",{"project":draft})["warnings"])
+                self.assertEqual(path.read_bytes(),before)
                 self.assertEqual(post("step",{"clock":"clk","edges":2})["final"]["values"]["count"],2)
                 self.assertEqual(post("run",{"duration":"20ns"})["final"]["values"]["count"],4)
                 with self.assertRaises(HTTPError) as denied: post("reset",{},False)

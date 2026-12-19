@@ -4,10 +4,11 @@ from .hierarchy import expand
 from .signals import width
 from .ip import configure, resources as use_resources, ONE_BIT
 from .wiring import wire_graph
-from .targets import validate as validate_target
+from .targets import validate as validate_target, ram_tiles
 from .clocks import configure_clock
 from .rf import configure as configure_rf, extra_outputs, BUFFERED
 from .tcp import configure as configure_tcp
+from .stream import OPS as STREAM, DUAL, OUT as STREAM_OUT, configure as configure_stream
 from .fixed import KINDS as FIXED, configure as configure_fixed, outputs as fixed_outputs
 
 def elaborate(self,policy=None):
@@ -60,6 +61,11 @@ def elaborate(self,policy=None):
         configure_rf(n,self.root)
         configure_tcp(n)
         configure_fixed(n)
+        configure_stream(n)
+        if k in STREAM:
+            memory_words+=n['param']
+            if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
+            n['input_width']=n['port_specs']['a'][1]
         if k in FIXED:
             memory_words+=n.get("param",0)
             if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
@@ -75,6 +81,14 @@ def elaborate(self,policy=None):
         if CATALOG[k][2]=="fpga" and n.get("device") not in devices:
             raise ValidationError(f"{id}: choose existing FPGA device")
     for i,n in enumerate(list(nodes)):
+        if n["kind"] in STREAM:
+            for port,(typ,w) in n["output_specs"].items():
+                if port=="out":continue
+                key=n["id"]+"."+port;ids[key]=len(nodes)
+                view=dict(id=key,kind="_stream_view",lowered="_stream_view",type=typ,width=w,params={},ports=["a"],
+                          inputs={"a":i},initial=0,param=STREAM_OUT.index(port),synthetic=True,stream_port=port)
+                if port in n["fixed_output_specs"]:view["fixed_format"]=n["fixed_output_specs"][port]
+                nodes.append(view)
         for index,port in enumerate(fixed_outputs(n["kind"])):
             key=n["id"]+"."+port;ids[key]=len(nodes)
             nodes.append(dict(id=key,kind="_fixed_view",lowered="_fixed_view",type="uint",width=1,
@@ -109,6 +123,7 @@ def elaborate(self,policy=None):
             if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
     for n in nodes:
         required={"clk"} if n["kind"] in ("processor_mmio","tcp_processor") else set(n["ports"])
+        required-=set(n.get('optional_ports',[]))
         if not required<=set(n["inputs"]): raise ValidationError(f"{n['id']}: missing ports {required-set(n['inputs'])}")
     comb={i for i,n in enumerate(nodes) if (n["ports"] or n["lowered"]=="_expression") and not n.get("clock_port")} | {i for i,n in enumerate(nodes) if n["kind"] in ("generator","waveform")}
     order=[]; visiting=set(); done=set()
@@ -123,8 +138,16 @@ def elaborate(self,policy=None):
     domains=[set() for n in nodes]
     for i,n in enumerate(nodes):
         if n.get("clock_port"): domains[i]={n["inputs"][n["clock_port"]]}
+    for i,n in enumerate(nodes):
+        if n["kind"]=="dual_clock_fifo":domains[i]={n["inputs"]["clk2"]}
     for i in order:
-        domains[i]=set().union(*(domains[j] for j in nodes[i]["inputs"].values()))
+        n=nodes[i]
+        if n["kind"]=="_stream_view" and nodes[n["inputs"]["a"]]["kind"] in DUAL:
+            parent=nodes[n["inputs"]["a"]];port=n["stream_port"]
+            domain="clk" if parent["kind"]=="dual_clock_fifo" and port=="ready" else "clk2" if parent["kind"]=="dual_clock_fifo" or port=="q" else "clk"
+            domains[i]={parent["inputs"][domain]}
+            if parent["kind"]=="dual_port_ram" and port=="conflict":domains[i]={parent["inputs"]["clk"],parent["inputs"]["clk2"]}
+        else:domains[i]=set().union(*(domains[j] for j in n["inputs"].values()))
     clocks_report={n["id"]:{"period_ps":n["period_exact_ps"],"first_edge_ps":n["first"],
                                "first_edge_fraction":{"numerator":n["first_rem"],"denominator":n["half_den"]},
                                "quantization":"floor, <1ps before jitter", "jitter_ps":n["param"], "duty_cycle_nominal":0.5}
@@ -151,22 +174,39 @@ def elaborate(self,policy=None):
         if n.get("clock_port"):
             c=n["inputs"][n["clock_port"]]
             for p,j in n["inputs"].items():
+                if p==n.get("clock2_port"):continue
+                c=n["inputs"][n["clock_port"]]
+                if n["kind"]=="dual_clock_fifo" and p=="out_ready" or n["kind"]=="dual_port_ram" and p in ("d","e","f"):c=n["inputs"]["clk2"]
                 if p!=n["clock_port"] and domains[j]-{c} and n["kind"]!="synchronizer":
                     if n["params"].get("allow_async") is not True: raise ValidationError(f"{n['id']}.{p}: crossing clock domains; explicit allow_async required")
                     warnings.append(f"{n['id']}.{p}: raw asynchronous crossing (no metastability model)")
     from .mmio import validate_buses
     validate_buses(d.get("buses",{}),nodes)
     resources={id:{k:0 for k in ("logic","registers","dsp","ram_bits","io_pins","clock_domains","ram_blocks")} for id in devices}
-    clocks={id:set() for id in devices}
+    clocks={id:set() for id in devices};resource_components={}
     for n in nodes:
         if n.get("synthetic") or n["kind"]=="_fifo_status" or CATALOG[n["kind"]][2]!="fpga": continue
-        r=resources[n["device"]];use_resources(n,r)
+        device=devices[n["device"]];r=dict.fromkeys(resources[n["device"]],0);use_resources(n,r,device)
         if n["lowered"]=="_expression" and n.get("clock_port") and "clk" not in n["ports"]:r["registers"]+=n["width"]
         if n.get("clock_port"):clocks[n["device"]].add(n["inputs"][n["clock_port"]])
-        if n["kind"] in ("ram","fifo","rom"):
-            block=devices[n["device"]].get("ram_block_bits",10240)
-            if type(block)!=int or block<=0:raise ValidationError("Invalid ram_block_bits")
-            r["ram_blocks"]+=(n["param"]*n["width"]+block-1)//block
+        if n.get("clock2_port"):clocks[n["device"]].add(n["inputs"][n["clock2_port"]])
+        if n["kind"] in STREAM and ("sample_period" in n["params"] or "frame_period" in n["params"]):
+            c=nodes[n["inputs"]["clk"]]["period_exact_ps"]
+            from fractions import Fraction
+            period_key="frame_period" if "frame_period" in n["params"] else "sample_period"
+            interval_key="minimum_frame_interval" if period_key=="frame_period" else "minimum_accept_interval"
+            needed=n["stream_details"].get(interval_key)
+            if needed is None:raise ValidationError(f"{n['id']}: {period_key} is not supported for this architecture")
+            available=Fraction(ticks(n["params"][period_key])*c["denominator"],c["numerator"])
+            if available<needed:raise ValidationError(f"{n['id']}: throughput needs {needed} cycles, only {float(available):g} available")
+            n["stream_details"].update(requested_period_ps=ticks(n["params"][period_key]),available_cycles=float(available),throughput_check="passes unstalled schedule")
+        allocation=None
+        if n["kind"] in ("ram","fifo","rom","stream_fifo","dual_clock_fifo","dual_port_ram"):
+            words=n["table"][5] if n["kind"] in STREAM else n["param"]
+            allocation=ram_tiles(words,n["width"],device,n["kind"]=="dual_port_ram");r["ram_blocks"]+=allocation["blocks"]
+        for key,v in r.items():resources[n["device"]][key]+=v
+        resource_components[n["id"]]={"device":n["device"],"kind":n["kind"],"estimated":r}
+        if allocation:resource_components[n["id"]]["ram_allocation"]=allocation
     for id in devices:resources[id]["clock_domains"]=len(clocks[id])
     for id,r in resources.items():
         for k,v in r.items():
@@ -184,4 +224,4 @@ def elaborate(self,policy=None):
         if n["kind"]=="generator":info.update(frequency_cycles_per_ps={"numerator":n["period"],"denominator":n["first"]},evaluation="at event and observation times")
         if n["kind"].startswith("tcp_"):info.update(mode="synchronous",host=n["params"].get("host","127.0.0.1"),port=n["params"].get("port",8766))
         signal_models[n["id"]]=info
-    return nodes,order,{"fixed_point":{n["id"]:n.get("fixed_details",{"output":n.get("fixed_format")}) for n in nodes if n["kind"] in FIXED},"signal_models":signal_models,"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"clocks":clocks_report,"solvers":solvers,"model":"synthetic estimates, not synthesis"}
+    return nodes,order,{"streams":{n["id"]:n["stream_details"] for n in nodes if n["kind"] in STREAM},"fixed_point":{n["id"]:n.get("fixed_details",{"output":n.get("fixed_format")}) for n in nodes if n["kind"] in FIXED},"signal_models":signal_models,"resources":resources,"resource_components":resource_components,"device_models":{k:v.get("resource_model",{}) for k,v in devices.items()},"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"clocks":clocks_report,"solvers":solvers,"model":"synthetic estimates, not synthesis"}

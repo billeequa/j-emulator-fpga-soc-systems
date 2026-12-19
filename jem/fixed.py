@@ -67,6 +67,8 @@ def configure(n):
     n.update(width=64 if k=="fixed_to_real" else out["width"],type="real" if k=="fixed_to_real" else "uint",
              ports=[port for port in ports(k) if port!="clk" or latency],clock_port="clk" if latency else None)
     n["fixed_inputs"]={}
+    if latency:
+        n["ports"]+=["reset","enable"];n["optional_ports"]=["reset","enable"]
     if k not in ("fixed_to_bits","fixed_to_real"):n["fixed_format"]=out
     if k=="fixed_constant":
         value=p.get("value",0);_number(value,label)
@@ -83,7 +85,7 @@ def configure(n):
         n["port_specs"]["b"]=("uint",b["width"]);n["fixed_inputs"]["b"]=b
     if "c" in n["ports"]:
         n["port_specs"]["c"]=("uint",b["width"]);n["fixed_inputs"]["c"]=b
-    if latency:n["port_specs"]["clk"]=("clock",1)
+    if latency:n["port_specs"].update(clk=("clock",1),reset=("uint",1),enable=("uint",1))
     taps=[];coef=b
     if k in ("fixed_fir","fixed_iir"):
         coef=format_of(p.get("coefficient_format",out),label+".coefficient")
@@ -116,13 +118,14 @@ def configure(n):
              table=[OPS[k],packed(out),packed(a),packed(b),ROUND[rounding],OVERFLOW[overflow],latency,len(taps),packed(coef),*taps],
              fixed_details=details)
 
-def resources(n,r):
+def resources(n,r,device):
+    from .targets import dsp_tiles
     if n["kind"]=="fixed_constant":return
     k=n["kind"];q=n["table"];w=q[1]&255
     r["registers"]+=q[6]*(w+5)
     r["logic"]+=w if k not in ("fixed_from_bits","fixed_to_bits","fixed_from_real","fixed_to_real") else 0
     if k in ("fixed_multiply","fixed_pi","fixed_fir","fixed_iir"):
-        r["dsp"]+=(q[7] if k in ("fixed_fir","fixed_iir") else 2 if k=="fixed_pi" else 1)*(((q[2]&255)+17)//18)*(((q[8 if k in ("fixed_fir","fixed_iir") else 3]&255)+17)//18)
+        r["dsp"]+=(q[7] if k in ("fixed_fir","fixed_iir") else 2 if k=="fixed_pi" else 1)*dsp_tiles(q[2]&255,q[8 if k in ("fixed_fir","fixed_iir") else 3]&255,device)
     if k=="fixed_fir":r["registers"]+=q[7]*(q[2]&255)
     if k=="fixed_pi":r["registers"]+=w
     if k=="fixed_iir":r["registers"]+=2*w

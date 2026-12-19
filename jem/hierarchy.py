@@ -13,7 +13,7 @@ def expand(data,root):
     flat=[]; wires=[]; public={}
     def scope(nodes,connections,prefix="",device=None,stack=()):
         if len(stack)>16:raise ValidationError("Subsystem nesting exceeds 16 levels")
-        children={}; by_name={n["id"]:n for n in nodes}; hdl={}
+        children={}; by_name={n["id"]:n for n in nodes}
         for raw in nodes:
             n=copy.deepcopy(raw); name=n["id"]
             if not INDEX.fullmatch(name) or name in children:raise ValidationError(f"Invalid or duplicate component {name}")
@@ -39,10 +39,27 @@ def expand(data,root):
                 n["id"]=full
                 if device is not None and n.get("device") in (None,"$device"):n["device"]=device
                 if n["kind"] in ("verilog","verilog_seq"):
-                    hdl[name]=parse_verilog(safe_source(root,n["params"].get("source")),n["kind"]=="verilog_seq")
-                    n["hdl"]=hdl[name]
-                    out=hdl[name]["output"]
-                    public[full+"."+out]=full+".out"
+                    h=parse_verilog(safe_source(root,n["params"].get("source")),n["kind"]=="verilog_seq",n["params"].get("parameters"))
+                    names={signal:full if signal==h["output"] else full+"__hdl__"+signal for signal in h["drivers"]}
+                    ins={port:[] for port in h["inputs"]};outs={port:names[port]+".out" for port in h["outputs"]}
+                    outs.setdefault("out",full+".out")
+                    initial=n["params"].get("initials",{})
+                    if not isinstance(initial,dict) or set(initial)-set(h["drivers"]):raise ValidationError(f"{full}: invalid HDL initials")
+                    for signal,driver in h["drivers"].items():
+                        child=copy.deepcopy(n);child["id"]=names[signal]
+                        child["kind"]="verilog_seq" if driver["clock"] else "verilog";child["hdl"]=driver
+                        child["params"]["initial"]=initial.get(signal,n["params"].get("initial",0) if signal==h["output"] else 0)
+                        child["params"].pop("value",None)
+                        flat.append(child)
+                        for port in driver["inputs"]:
+                            dest=names[signal]+"."+port
+                            if port in ins:ins[port].append(dest)
+                            else:wires.append({"from":names[port]+".out","to":dest})
+                        # Internal nets and registers can be inspected by name.
+                        if signal!="out" or signal in h["outputs"]:public[full+"."+signal]=names[signal]+".out"
+                    children[name]=(ins,outs,None)
+                    if len(flat)>100000:raise ValidationError("Expanded graph exceeds 100,000 nodes")
+                    continue
                 flat.append(n)
                 if len(flat)>100000:raise ValidationError("Expanded graph exceeds 100,000 nodes")
                 children[name]=(None,None,full)
@@ -62,11 +79,9 @@ def expand(data,root):
                 if output:
                     from .rf import extra_outputs
                     from .fixed import outputs as fixed_outputs
-                    allowed=[*allowed,*extra_outputs(kind,node["params"]),*fixed_outputs(kind)]
+                    from .stream import OUTPUTS
+                    allowed=[*allowed,*extra_outputs(kind,node["params"]),*fixed_outputs(kind),*OUTPUTS.get(kind,[])]
                 if kind=="state_space" and output:allowed=["out",*[f"x{i}" for i in range(len(node["params"].get("x0",[])))]]
-                if name in hdl:
-                    allowed=["out",hdl[name]["output"]] if output else list(hdl[name]["inputs"])
-                    if output and port==hdl[name]["output"]:port="out"
                 if port not in allowed:raise ValidationError(f"Unknown port {endpoint}")
                 result=full+"."+port+suffix(selection)
                 return result if output else [result]

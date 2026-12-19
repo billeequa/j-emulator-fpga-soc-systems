@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "name": "Cyclone V SX 5CSXFC6D6F31C6",
+  "resources": {"logic":41509,"registers":166036,"dsp":224,"ram_bits":5263360,"ram_blocks":514,"io_pins":288,"clock_domains":null},
+  "ram_block_bits":10240,
+  "resource_model": {"logic_unit":"ALM (approximate budget mapping)","dsp_operand_bits":[18,18],"dsp_unit":"18x18 multiplier position","ram_shapes":[[8192,1],[4096,2],[2048,5],[1024,10],[512,20],[256,40]],"ram_dual_shapes":[[8192,1],[4096,2],[2048,5],[1024,10],[512,20]]},
+  "device_info": {"vendor":"Altera","family":"Cyclone V SX","part":"5CSXFC6D6F31C6","board_example":"DE10-Standard (same fabric part)","hps":"dual Cortex-A9; not emulated at instruction level","catalog_revision":"2015 reference manual plus 2023 memory handbook","sources":["https://cdrdv2-public.intel.com/654687/rm_cv_soc_dev_board.pdf","https://cdrdv2-public.intel.com/666995/cv_5v2-683375-666995.pdf","https://www.terasic.com.tw/cgi-bin/page/archive.pl?CategoryNo=165&Language=English&No=1081&PartNo=2"],"notes":"M10K only; no MLAB budget, pin assignment, HPS resources or timing closure. DSP budget counts 18-bit multiplier positions, not physical DSP blocks."}
+}

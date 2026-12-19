@@ -1,4 +1,4 @@
-# Practical API notes (v0.6)
+# Practical API notes (v0.8)
 
 ## Graph and HDL
 
@@ -35,7 +35,7 @@ module op(input [7:0] a, b, input select,
 endmodule
 ```
 
-`verilog_seq` uses an arbitrary named scalar clock, `output reg`, and one `always @(posedge clock) result <= expression;` (optional begin/end). Ports and output width are inferred from the ANSI declaration; the named output and compatibility `.out` both work. Supported expressions: parentheses, sized literals, small decimal literals, + - * & | ^ ~ ! << >>, comparisons, logical operators, constant bit/part selection, concatenation and conditional expressions. Clocked expressions can read their previous output and implement synchronous reset/enable with conditionals. Parsed HDL is lowered to generated native C, not executed as arbitrary source. Unsupported constructs fail validation. The subset is unsigned two-state; one output and one assignment per module; no arbitrary internal nets, parameters, signed Verilog, division, or general module instantiation.
+Both `verilog` and `verilog_seq` support ANSI named ports, signed/unsigned vectors, parameters and internal signals, with named output views and a primary `.out` alias. `verilog_seq` permits rising-edge nonblocking assignments, synchronous `if/else` and `case` control, and continuous assignments; `verilog` accepts continuous assignments only. The compiler validates and lowers the supported two-state subset to native C. See [HDL and targets](HDL_TARGETS.md) for supported syntax and limitations.
 
 Raw asynchronous sampling requires `allow_async=true` and does not model metastability; the explicit single-bit synchronizer models two digital stages.
 
@@ -78,11 +78,11 @@ python3 -m jem retarget examples/extended fpga0 targets/lab_fpga.json
 python3 -m jem check examples/extended --policy strict
 ```
 
-The manifest contains `schema:1`, `name`, optional `device_info`, `ram_block_bits` and `resources`. Supported resource limits: logic, registers, dsp, ram_bits, ram_blocks, io_pins, clock_domains (null/missing = unlimited). Selection pins the resource limits in project.json; changes to the target file take effect only on explicit retarget. These are illustrative resource budgets; packing and timing estimates are not synthesis results.
+The manifest contains `schema:1`, `name`, optional `device_info`, `ram_block_bits` and `resources`. Supported resource limits: logic, registers, dsp, ram_bits, ram_blocks, io_pins, clock_domains (null/missing = unlimited). Selection pins the resource limits in project.json; changes to the target file take effect only on explicit retarget. Built-in device profiles also specify multiplier and memory dimensions; `retarget --dry-run` compares budget fit without modifying the project. See [HDL and targets](HDL_TARGETS.md). Estimates are not synthesis results.
 
 ### Startup and reset
 
-`power_reset` starts asserted and releases at the configured absolute time (`release="100ns"`, `active=1` or 0). Use separate reset blocks/releases and clock `first_edge` settings for independent startup sequences. A coincident reset release occurs before that rising edge samples the signal. Connect active-high reset to reset-register/counter inputs or the optional processor_mmio reset input; a sampled CPU reset clears task state, pending IRQ and cancels still-queued bus requests. Already completed writes are not undone. Reset policies for other IP must be modeled explicitly.
+`power_reset` starts asserted and releases at the configured absolute time (`release="100ns"`, `active=1` or 0). Use separate reset blocks/releases and clock `first_edge` settings for independent startup sequences. A coincident reset release occurs before that rising edge samples the signal. Connect active-high reset to reset-register/counter inputs or the optional processor_mmio reset input; a sampled CPU reset clears task state, pending IRQ and cancels still-queued bus requests. Already completed writes are not undone. New streaming/serial blocks support optional active-high synchronous reset; existing registered fixed-point IP also supports optional synchronous reset and enable. Reset policies for other IP must be modeled explicitly.
 
 ## Native models and MMIO
 
@@ -209,3 +209,7 @@ See [RF and TCP API](RF_TCP.md) for v0.6 source, sampled converter, IQ, virtual 
 ## Fixed-point DSP (v0.7)
 
 See [fixed-point DSP and experiment API](FIXED_DSP.md) for signed/unsigned fixed formats, rounding and saturation, native arithmetic/filter/controller blocks, latency and flags, and comparative capture metrics. `check` returns fixed configuration metadata and `state` provides raw/decoded fixed values; all traces and MMIO remain raw integer words unless explicitly converted to real.
+
+## Streaming, serial and storage IP (v0.8)
+
+See [streaming IP](STREAMING.md) for ready/valid timing, resource sharing, clocks, fixed formats and peripheral behavior. `catalog`, `ports`, `check`, `resources` and `run` expose machine-readable interfaces, estimates, scheduling parameters and state.

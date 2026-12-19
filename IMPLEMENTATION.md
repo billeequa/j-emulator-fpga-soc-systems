@@ -1,4 +1,4 @@
-# Implementation status — v0.7
+# Implementation status — v0.8
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -6,10 +6,10 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 |---|---|---|
 | Projects | Folder persistence, separate source files, JSON wiring, nested subsystems, shared component editor | Parameterized definitions, migrations |
 | Digital execution | Independent rational clocks, staged edges, bit vectors/taps, reset, native batching, dirty dependency settling | Scheduler scaling, more timing fidelity |
-| Standard IP | RAM/FIFO/ROM, mux, comparators, extension, concat, accumulator, MAC, FIR, NCO, PWM, synchronizer, shift/edge blocks; typed fixed arithmetic, pipelining, FIR/IIR and PI | CORDIC, CIC, PID, streaming FFT, serial IP, dual-clock FIFO |
+| Standard IP | RAM/FIFO/ROM, mux, comparators, extension, concat, accumulator, MAC, FIR, NCO, PWM, synchronizer, shift/edge blocks; typed fixed arithmetic, pipelining, FIR/IIR/PI/PID, complex, CORDIC/DDS, CIC, shared FIR/framed FFT, UART/SPI, dual-clock FIFO and RAM | Continuous FFT, biquads, richer protocols |
 | CPU / bus | Native C tasks, timed 32-bit MMIO, permissions, sampled interrupt and reset | Field ownership, byte enables, multiple IRQs, eventually ARM execution |
-| HDL | Validated unsigned expression AST; named mixed-width inputs, one output, rising-edge assignments | Multiple outputs, internal nets, parameters, signed/four-state logic |
-| Targets | Pinned project-local resource manifests and capacity limits | Verified specific-device profiles and detailed constraints |
+| HDL | Validated two-state Verilog subset; signed expressions, parameters, multiple outputs/internal nets, continuous assignments and clocked nonblocking control flow | Instances, generate and four-state logic |
+| Targets | Pinned custom and named Cyclone V SX/Artix-7 profiles; shape-aware RAM/DSP estimates and nonmutating retarget | More devices, physical constraints and timing |
 | Environment | Binary64, analytic RF and arbitrary waveforms, noise, IQ arithmetic, real FIR/IIR, sampled delays and converters, Euler/exact scalar/RK4 solvers | Continuous delay, richer RF channels, nonlinear vector/adaptive dynamics |
 | Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments, sweeps and windowed comparison metrics; independent rational fixed-point tests | Full replay manifests and independent hardware comparisons |
 | Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts, grid preflight, line-plot zoom/cursor | Streaming capture, replay, richer GUI |
@@ -33,7 +33,14 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
 
-## v0.7 verification
+## v0.8 verification
+
+- 94 automated tests cover existing behavior plus independent spectral/impulse references, streaming flow control, resource sharing, fixed-point reset/enable, dual-domain storage, UART/SPI, signed parameterized multi-output HDL and device tiling.
+- End-to-end DDS → dual-clock FIFO → FFT example: 36 frames, 576 complex bins compared, zero observed complex error for the selected bin-centered tone at this quantization; exact native/reference traces. This narrowly chosen signal is not a general FFT accuracy bound.
+- v0.8 counter benchmark (50,000 cycles, median of three): 33.81M / 1.83M / 0.42M native untraced cycles/s for 1 / 64 / 256 counters; entire benchmark peak RSS 69 MiB. Synthetic workload, host-dependent.
+- Browser service and JS syntax checked; new GUI features still need manual visual testing. The framed FFT is not a continuous pipelined FFT; HDL remains a limited two-state subset and target estimates are not synthesis.
+
+## v0.7 baseline
 
 - 79 automated tests cover timing, types, imported code, buses, storage, hierarchy, native/reference equivalence, numerical regression, fixed-point arithmetic and plot grid preflight. The independent rational oracle tests mixed signed/unsigned formats, full-width intermediates, rounding modes, overflow policies and divide-by-zero; clocked FIR/IIR/PI, pipeline flags and fixed-format wiring are tested separately.
 - Generic control-loop experiment: 301 samples, maximum plant difference 6.05e-5 and RMS difference 3.08e-5 against an independent Python floating-point loop, with 1e-3 absolute tolerance; no PI overflow. Both the C task and plant models execute; this is simulation verification, not hardware validation.

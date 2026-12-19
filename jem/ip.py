@@ -52,19 +52,27 @@ def configure(n):
         n["coefficient"]=_number(p.get("coefficient",-1),id)
         n["param"]=_number(p.get("gain",1),id)
 
-def resources(n,r):
+def resources(n,r,device=None):
+    from .targets import dsp_tiles
+    device=device or {}
+    from .stream import OPS,resources as stream_resources
+    if n['kind'] in OPS:return stream_resources(n,r,device)
     from .fixed import KINDS,resources as fixed_resources
-    if n["kind"] in KINDS:return fixed_resources(n,r)
+    if n["kind"] in KINDS:return fixed_resources(n,r,device)
     k=n["lowered"];w=n["width"]
     if k=="mmio_register" or "clk" in n["ports"]:r["registers"]+=w
     if k in ("counter","add","subtract","xor","and","or","not","register_enable","shift_left","shift_right","reset_register","reset_counter","mux","equal","less_than","signed_less_than","accumulator","mac","shift_register","edge_detect","pwm"):
         r["logic"]+=max(w,n.get("input_width",w))
     if k=="synchronizer":r["registers"]+=1
     if k in ("ram","fifo","rom"):r["ram_bits"]+=w*n["param"]
-    if k=="fir":r["dsp"]+=n["param"];r["registers"]+=n["input_width"]*n["param"]
-    if k in ("multiply","mac"):r["dsp"]+=((w+17)//18)**2
+    if k=="fir":
+        r["dsp"]+=sum(dsp_tiles(n["input_width"],max(1,abs(v).bit_length()+1),device) for v in n["params"]["coefficients"]);r["registers"]+=n["input_width"]*n["param"]
+    if k in ("multiply","mac"):r["dsp"]+=dsp_tiles(w,w,device)
     if n["kind"] in ("input_pin","output_pin"):r["io_pins"]+=w
-    if k=="_expression":r["logic"]+=w*n.get("hdl_cost",1)
+    if k=="_expression":
+        from .hdl import multiplication_widths
+        r["logic"]+=w*n.get("hdl_cost",1)
+        r["dsp"]+=sum(dsp_tiles(a,b,device) for a,b in multiplication_widths(n["hdl"]["ast"]))
 
 def describe(node,root):
     """Describe a possibly incomplete GUI block without elaborating its wires."""
@@ -73,9 +81,11 @@ def describe(node,root):
     from .hdl import parse_verilog
     k=node["kind"];p=node.get("params",{})
     if k in ("verilog","verilog_seq"):
-        h=parse_verilog(safe_source(root,p.get("source")),k=="verilog_seq")
-        return {"ports":list(h["inputs"]),"outputs":[h["output"]],
-                "inputs":h["inputs"],"widths":{h["output"]:h["width"]},"clock":h["clock"]}
+        h=parse_verilog(safe_source(root,p.get("source")),k=="verilog_seq",p.get("parameters"))
+        return {"ports":list(h["inputs"]),"outputs":list(h["outputs"]),"inputs":h["inputs"],"widths":h["outputs"],
+                "primary_output":h["output"],"clock":h["clocks"][0] if len(h["clocks"])==1 else None,"clocks":h["clocks"],
+                "input_types":{port:"clock" if port in h["clocks"] else "uint" for port in h["inputs"]},
+                "output_types":{port:"uint" for port in h["outputs"]},"signed_ports":h["signed_ports"],"parameters":h["parameters"]}
     w=1 if k in ONE_BIT or k=="clock" else 64 if k in REAL else width(p.get("width",32 if k=="mmio_register" else 12 if k in ("sampled_adc","sampled_dac") else 8))
     n=dict(id=node["id"],kind=k,width=w,params=p)
     if k in ("ram","fifo"):n["param"]=p.get("depth",16)
@@ -86,10 +96,13 @@ def describe(node,root):
     configure_tcp(n)
     from .fixed import configure as configure_fixed,outputs as fixed_outputs
     configure_fixed(n)
+    from .stream import configure as configure_stream
+    configure_stream(n)
     ports=n.get("ports",CATALOG[k][1])
     w=n["width"]
     widths={"out":w,**{key:bits for key,(_,bits) in extra_outputs(k,p).items()}}
     widths.update({key:1 for key in fixed_outputs(k)})
+    if "output_specs" in n:widths={name:w for name,(_,w) in n["output_specs"].items()}
     if k=="tcp_component":widths={name:w for name,(_,w) in n["output_specs"].items()}
     if k=="fifo":widths.update(level=n["param"].bit_length(),empty=1,full=1)
     if k=="state_space":widths.update({f"x{i}":64 for i in range(n["param"])})
@@ -97,7 +110,7 @@ def describe(node,root):
     types.update({port:spec[0] for port,spec in extra_outputs(k,p).items()})
     types.update({port:spec[0] for port,spec in n.get("output_specs",{}).items()})
     if n.get("type")=="real":types["out"]="real"
-    return {"fixed_format":n.get("fixed_format"),"fixed_outputs":{"out":n["fixed_format"]} if "fixed_format" in n else {},"fixed_inputs":n.get("fixed_inputs",{}),"ports":ports,"outputs":list(widths),"inputs":{port:input_spec(n,port)[1] for port in ports},
+    return {"optional_ports":n.get("optional_ports",[]),"fixed_format":n.get("fixed_format"),"fixed_outputs":n.get("fixed_output_specs",{"out":n["fixed_format"]} if "fixed_format" in n else {}),"fixed_inputs":n.get("fixed_inputs",{}),"ports":ports,"outputs":list(widths),"inputs":{port:input_spec(n,port)[1] for port in ports},
             "input_types":{port:input_spec(n,port)[0] for port in ports},
             "widths":widths,"clock":"clk" if "clk" in ports else None,"real":n.get("type")=="real" or k in REAL,
             "output_types":types}
