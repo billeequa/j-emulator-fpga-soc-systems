@@ -1,4 +1,4 @@
-# J-Emulator agent guide (v0.8.8)
+# J-Emulator agent guide (v0.8.9)
 
 This is the entry point for CLI agents developing a saved project. Run `python -m jem agent-guide --text` for this document; `python -m jem agent-guide --commands` adds live CLI usage and flags in JSON. `python -m jem --version` identifies the installed release. No proprietary simulators or third-party packages are needed.
 

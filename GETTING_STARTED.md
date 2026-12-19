@@ -55,7 +55,7 @@ Here is what every area on the screen does:
 
 ```text
 +-------------------------------------------------------------------------+
-| Header: J-Emulator [v0.8.8] | Undo Redo Reload Save Validate Group Auto |
+| Header: J-Emulator [vX.Y.Z] | Undo Redo Reload Save Validate Group Auto |
 |         [x] Trust code | [>] Run | Reset | Preferences                  |
 +-------------------------------------------------------------------------+
 | [Read-only banner when viewing examples/ -> "Clone to workspace"]       |

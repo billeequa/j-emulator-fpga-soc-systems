@@ -332,8 +332,10 @@ async function load(){
   const r=await api("project");
   if(r.version&&$("appVersion"))$("appVersion").textContent="v"+r.version;
   project=r.project;projectPath=r.project_path||project.name;readOnly=Boolean(r.read_only);
+  if(r.version)document.title="J-Emulator v"+r.version+" — "+projectPath;
   catalog=r.catalog;profiles=r.profiles;components=r.components||{};interfaces=r.interfaces||{};targets=r.targets||{};
   scope=null;$("back").hidden=true;dirty=false;selected=null;wire=null;trace=[];
+  if(typeof traceNotice!=="undefined"&&traceNotice){traceNotice.textContent="";traceNotice.hidden=true}
   values=r.current?.values||{};show=new Set();time=r.current?.time_ps||0;resources=null;
   clearHistory();
   $("projectName").textContent=projectPath+(readOnly?" · read-only":"");

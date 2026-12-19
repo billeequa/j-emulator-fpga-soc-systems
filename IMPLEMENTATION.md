@@ -1,4 +1,4 @@
-# Implementation status — v0.8.8
+# Implementation status — v0.8.9
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -33,21 +33,21 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
 
+## v0.8.9 verification, trace provenance, and live version cache-busting
+
+- Merged PR #2 (`tristanmcpherson/fix/verification-and-trace-provenance`):
+  - Experiment captures now compare raw digital words exactly by default (omitted tolerances default to `0` for digital words while keeping `1e-9` for real signals), preserve exact 64-bit integer vs. binary64 comparisons, and expose effective tolerances in results (`jem/experiment.py`, `tests/test_experiment_comparisons.py`).
+  - Saved-trace analysis (`measure`, `plot`, `compare`, browser & TCP session actions) reports `trace_source` provenance (`match`, `mismatch`, `unknown`, `unpaired`) with differing fields separately from numeric pass/fail results, and surfaces warnings in browser plots and envelope previews (`jem/tracefile.py`, `jem/repro.py`, `jem/cli.py`, `jem/tcp.py`, `jem/webserver.py`, `jem/web/app.js`, `tests/test_trace_sources.py`).
+  - Added regression coverage for saving, editing, and removing unreferenced plot definitions under `layouts/` across checkpoint restore and replay (`tests/test_checkpoint_plots.py`), and fixed Icarus Verilog 12 `$finish(0)` output filtering (`tests/test_digital_correctness.py`).
+- Hardened web UI version display and asset serving so `index.html`, `/style.css?v=__VERSION__`, `/app.js?v=__VERSION__`, browser tab title, and `/api/project` all derive dynamically from `jem.__version__` with zero hardcoded versions in web assets.
+
 ## v0.8.8 browser UI polish, themes, zoom/scrollbars and UTF-8 serving
 
 - Fixed Windows UTF-8 mojibake in `jem/webserver.py` by reading HTML/JSON with explicit `encoding="utf-8"` and serving `/`, `/app.js`, and `/style.css` with explicit `; charset=utf-8` headers, plus replaced the Run glyph with a crisp inline SVG play triangle.
 - Added visible horizontal + vertical scrollbars on the schematic canvas via a scaled `#canvasSizer` wrapper, pinned the `− / 100% / + / Fit` zoom controls to the canvas viewport, and added cursor-anchored `Ctrl+Scroll` canvas zooming that does not zoom the surrounding browser page.
 - Added a **Preferences** dialog in the top ribbon with 6 selectable color themes (`Midnight Slate`, `Obsidian Dark`, `Nordic Frost`, `Solarized Dark`, `CAD Blueprint`, and `Paper Light`), wire routing style (`Curved` / `Orthogonal`), canvas dot-grid toggle, and `Auto-enable Trust` preference persisted in `localStorage`.
 - Grouped the **Blocks** palette into 10 collapsible functional categories alphabetized within each category, and converted the **Signal Explorer** into a compact, filterable, scrollable, alphabetized list beside the waveform canvas (`All` / `None` quick toggles).
-- Moved the **Trust code** toggle directly into the top toolbar (enabled by default, configurable in Preferences) and added a live `v0.8.8` version pill in the top header ribbon (served in both HTML and `/api/project`).
-
-## Verification changes (PR #2)
-
-- Experiment captures compare raw digital words exactly by default. Results
-  expose the effective tolerances for each comparison.
-- Saved-trace analysis reports source differences separately from numeric
-  failures. Browser plots and previews surface warnings. The tests cover
-  saving, editing and removing plots across checkpoint restore and replay.
+- Moved the **Trust code** toggle directly into the top toolbar (enabled by default, configurable in Preferences) and added a live version pill in the top header ribbon (served in both HTML and `/api/project`).
 
 ## v0.8.7 browser workspace, file drawer, and editor parity
 

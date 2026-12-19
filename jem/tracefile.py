@@ -436,7 +436,7 @@ def session_stream(project,sim,args):
 
 def session_analysis(project,sim,result):
     """A saved project can change while the session retains data from its old build."""
-    result["trace_source"]=source_check(sim.identity,trace_identity(project))
+    result["trace_source"]=source_check(sim.identity if sim else None,trace_identity(project))
     return result
 
 def session_read(project,action,args):

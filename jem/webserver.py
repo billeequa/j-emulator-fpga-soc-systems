@@ -467,13 +467,14 @@ def serve(path,port=8765,*,trust=False,open_browser=False,root=None):
             self.end_headers(); self.wfile.write(data)
         def do_GET(self):
             if not self.local(): return self.reply({"ok":False,"error":"Invalid host"},403)
+            route=self.path.split("?",1)[0]
             try:
-                if self.path=="/":
+                if route=="/":
                     html=(ASSETS/"index.html").read_text(encoding="utf-8").replace("__TOKEN__",token).replace("__VERSION__",__version__)
                     return self.reply(html.encode("utf-8"),mime="text/html; charset=utf-8")
-                if self.path in ("/app.js","/style.css"):
-                    return self.reply((ASSETS/self.path[1:]).read_bytes(),mime="application/javascript; charset=utf-8" if self.path.endswith(".js") else "text/css; charset=utf-8")
-                if self.path=="/api/project":
+                if route in ("/app.js","/style.css"):
+                    return self.reply((ASSETS/route[1:]).read_bytes(),mime="application/javascript; charset=utf-8" if route.endswith(".js") else "text/css; charset=utf-8")
+                if route=="/api/project":
                     p=Project.load(workspace.path)
                     _,_,stale_reason=workspace._sync(p)
                     return self.reply({"ok":True,"result":{"version":__version__,"project":p.data,"project_path":workspace.project_rel(p.path),
