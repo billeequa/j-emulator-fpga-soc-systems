@@ -25,7 +25,9 @@ def readval(s):
     except json.JSONDecodeError: return s
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.8")
+    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.8.1")
+    parser.add_argument("--compact",action="store_true",help="Return mutation/observation summaries instead of full state")
+    parser.add_argument("--version",action="version",version="0.8.1")
     sub=parser.add_subparsers(dest="command",required=True)
     p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",default="unconstrained"); p.add_argument("--demo",action="store_true")
     p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
@@ -41,14 +43,14 @@ def main(argv=None):
     p=sub.add_parser("edit"); p.add_argument("path"); p.add_argument("id"); p.add_argument("--param",action="append",required=True)
     p=sub.add_parser("remove"); p.add_argument("path"); p.add_argument("id")
     p=sub.add_parser("disconnect"); p.add_argument("path"); p.add_argument("destination")
-    p=sub.add_parser("connect"); p.add_argument("path"); p.add_argument("source"); p.add_argument("destination")
+    p=sub.add_parser("connect"); p.add_argument("path"); p.add_argument("source"); p.add_argument("destination");p.add_argument("--draft",action="store_true",help="Allow unresolved draft wiring");p.add_argument("--dry-run",action="store_true")
     p=sub.add_parser("device"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile")
     p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile");p.add_argument("--dry-run",action="store_true")
     p=sub.add_parser("check",aliases=["resources"]); p.add_argument("path"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--transactions",action="store_true"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p.add_argument("--engine",choices=["auto","native","reference"],default="auto")
     p.add_argument("--max-events",type=int,default=100000);p.add_argument("--max-samples",type=int,default=100001)
-    p.add_argument("--sample-period");p.add_argument("--no-trace",action="store_true")
+    p.add_argument("--sample-period");p.add_argument("--no-trace",action="store_true");p.add_argument("--profile-callbacks",action="store_true")
     p=sub.add_parser("verify");p.add_argument("path");p.add_argument("reference");p.add_argument("--trust",action="store_true")
     p.add_argument("--engine",choices=["auto","native","reference"],default="auto");p.add_argument("--max-events",type=int,default=100000)
     sub.add_parser("accuracy")
@@ -59,17 +61,62 @@ def main(argv=None):
     p=sub.add_parser("serve-tcp");p.add_argument("path");p.add_argument("--port",type=int,default=8767);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("plot");p.add_argument("path");p.add_argument("definition");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
-    sub.add_parser("catalog")
+    p=sub.add_parser("catalog");p.add_argument("--kind");p.add_argument("--workspace",choices=["fpga","processor","environment","system"])
+    p=sub.add_parser("describe");p.add_argument("kind",choices=CATALOG);p.add_argument("--param",action="append",default=[]);p.add_argument("--project")
+    p=sub.add_parser("apply");p.add_argument("path");p.add_argument("definition");p.add_argument("--create",metavar="PROFILE");p.add_argument("--dry-run",action="store_true");p.add_argument("--draft",action="store_true");p.add_argument("--atomic",action="store_true",help="Default: stage, validate and publish once");p.add_argument("--validate",action="store_true",help="Default unless --draft");p.add_argument("--policy",choices=["strict","advisory","unconstrained"]);p.add_argument("--full",action="store_true")
+    p=sub.add_parser("diagnose");p.add_argument("path");p.add_argument("--policy",choices=["strict","advisory","unconstrained"]);p.add_argument("--limit",type=int,default=200)
+    p=sub.add_parser("inspect");p.add_argument("path");p.add_argument("node",nargs="?")
+    p=sub.add_parser("signals");p.add_argument("path");p.add_argument("--filter",default="");p.add_argument("--limit",type=int,default=100);p.add_argument("--offset",type=int,default=0);p.add_argument("--internal",action="store_true")
+    p=sub.add_parser("trace-path");p.add_argument("path");p.add_argument("signal");p.add_argument("--direction",choices=["upstream","downstream"],default="upstream");p.add_argument("--depth",type=int,default=8);p.add_argument("--limit",type=int,default=100)
+    p=sub.add_parser("suggest");p.add_argument("path");p.add_argument("destination");p.add_argument("--limit",type=int,default=30)
+    p=sub.add_parser("diff");p.add_argument("path");p.add_argument("other");p.add_argument("--sources",action="store_true")
+    p=sub.add_parser("fingerprint");p.add_argument("path")
+    p=sub.add_parser("layout");p.add_argument("path");p.add_argument("--dry-run",action="store_true")
+    p=sub.add_parser("measure");p.add_argument("path");p.add_argument("definition");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("session");p.add_argument("path");p.add_argument("--port",type=int,default=8765);p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("call");p.add_argument("action");p.add_argument("--args",default="{}");p.add_argument("--port",type=int,default=8765)
+    p=sub.add_parser("agent-guide",aliases=["guide"]);p.add_argument("--text",action="store_true");p.add_argument("--commands",action="store_true",help="Return live CLI command signatures")
     a=parser.parse_args(argv)
     exit_code=0
     try:
-        if a.command=="accuracy":
+        if a.command in ("agent-guide","guide"):
+            document=Path(__file__).resolve().parents[1]/"docs"/"AGENT_GUIDE.md"
+            content=document.read_text(encoding="utf-8")
+            if a.text and not a.commands:print(content,end="");return 0
+            result={"version":"0.8.1","format":"markdown","document":str(document),"text":content}
+            if a.commands:result["commands"]={name:{"usage":p.format_usage().strip(),"help":p.format_help()} for name,p in sorted(sub.choices.items())}
+        elif a.command=="accuracy":
             result=numerical_report();exit_code=0 if result["passed"] else 1
         elif a.command=="benchmark":
             result=benchmark(a.cycles,a.repeats);exit_code=0 if result["passed"] else 1
         elif a.command=="catalog":
             from .targets import builtin_catalog
-            result={"blocks":catalog_info(),"profiles":PROFILES,"devices":builtin_catalog()}
+            if a.kind:
+                from .metadata import block
+                result=block(a.kind)
+            else:
+                blocks=catalog_info()
+                if a.workspace:blocks={k:v for k,v in blocks.items() if v["workspace"]==a.workspace}
+                result={"blocks":blocks,"profiles":PROFILES,"devices":builtin_catalog()}
+        elif a.command=="describe":
+            from .metadata import block
+            params={}
+            for item in a.param:
+                k,sep,v=item.partition("=")
+                if not sep:raise ValidationError("Use --param KEY=VALUE")
+                params[k]=readval(v)
+            result=block(a.kind,params,Project.load(a.project).root if a.project else None)
+        elif a.command=="apply":
+            from .agent_edit import apply
+            path=Path(a.definition).resolve()
+            result=apply(a.path,json.loads(path.read_text()),base=path.parent,create=a.create,dry_run=a.dry_run,draft=a.draft,policy=a.policy,full=a.full)
+        elif a.command=="call":
+            from .session import call
+            result=call(a.port,a.action,json.loads(a.args))
+            if a.command=="call" and isinstance(result,dict) and result.get("passed") is False:exit_code=1
+        elif a.command=="session":
+            from .session import serve_managed
+            serve_managed(a.path,a.port,trust=a.trust);return 0
         elif a.command=="new":
             if manifest_path(a.path).exists(): raise ValidationError("Project already exists")
             p=demo(a.path,a.profile) if a.demo else Project.new(a.path,a.profile)
@@ -84,7 +131,41 @@ def main(argv=None):
             serve(a.path,a.port); return 0
         else:
             p=Project.load(a.path)
-            if a.command in ("add","edit","import"):
+            if a.command in ("diagnose","inspect","signals","trace-path","suggest","diff","layout","fingerprint"):
+                from . import agent_graph as g
+                if a.command=="diagnose":
+                    if not 1<=a.limit<=10000:raise ValidationError("Diagnostic limit 1..10000")
+                    result=g.diagnose(p,a.policy,a.limit);exit_code=0 if result["valid"] else 1
+                elif a.command=="inspect":result=g.inspect_project(p,a.node)
+                elif a.command=="signals":result=g.GraphIndex(p).search(a.filter,a.limit,a.offset,a.internal)
+                elif a.command=="trace-path":result=g.GraphIndex(p).path(a.signal,a.direction,a.depth,a.limit)
+                elif a.command=="suggest":result=g.suggestions(p,a.destination,a.limit)
+                elif a.command=="fingerprint":result=g.fingerprint(p)
+                elif a.command=="diff":
+                    other=Project.load(a.other);result=g.differences(p,other)
+                    if a.sources:
+                        old=g.fingerprint(p)["authored_files"];new=g.fingerprint(other)["authored_files"]
+                        result["authored_files"]={"added":sorted(new.keys()-old.keys()),"removed":sorted(old.keys()-new.keys()),"changed":sorted(k for k in old.keys()&new.keys() if old[k]!=new[k])}
+                else:
+                    before=Project(p.path,p.data);g.layout(p)
+                    if not a.dry_run:p.save()
+                    result={"applied":not a.dry_run,"changes":g.differences(before,p),"revision":p.data["revision"]}
+            elif a.command=="measure":
+                from .measurement import acquire,evaluate
+                config=json.loads(Path(a.definition).read_text())
+                if a.trace_file:
+                    trace=json.loads(Path(a.trace_file).read_text());result=evaluate(config,trace)
+                else:
+                    with p.build(trust=a.trust) as sim:
+                        trace,result=acquire(sim,config,duration=a.duration,sample_period=a.sample_period,max_events=a.max_events)
+                        result["execution"]=sim.last_run
+                if a.save_trace:
+                    Path(a.save_trace).write_text(json.dumps(trace,allow_nan=False)+"\n");result["trace_path"]=str(Path(a.save_trace).resolve())
+                from .agent_graph import fingerprint
+                from .accuracy import digest_json
+                result["configuration"]={"project":fingerprint(p),"definition_sha256":digest_json(config),"trace_origin":"offline" if a.trace_file else "acquired"}
+                exit_code=0 if result["passed"] else 1
+            elif a.command in ("add","edit","import"):
                 params={}
                 for item in a.param:
                     k,sep,v=item.partition("=")
@@ -111,7 +192,14 @@ def main(argv=None):
                     result={"time_ps":s.time_ps,"registers":s.registers(),"transactions":s.transactions()}
             elif a.command=="remove": p.remove(a.id).save(); result=p.data
             elif a.command=="disconnect": p.disconnect(a.destination).save(); result=p.data
-            elif a.command=="connect": p.connect(a.source,a.destination).save(); result=p.data
+            elif a.command=="connect":
+                from .agent_graph import connection
+                from .agent_edit import EditError
+                verdict=connection(p,a.source,a.destination)
+                if a.dry_run:result=verdict;exit_code=0 if verdict["compatible"] else 1
+                else:
+                    if not a.draft and not verdict["compatible"]:raise EditError(verdict["diagnostic"]["message"],[verdict["diagnostic"]],"CONNECTION_FAILED")
+                    p.connect(a.source,a.destination).save();result=p.data
             elif a.command=="device": p.add_device(a.id,a.profile).save(); result=p.data
             elif a.command=="retarget":
                 if a.dry_run:
@@ -158,14 +246,21 @@ def main(argv=None):
                         result=s.step(a.clock,a.edges,max_events=a.max_events,engine=a.engine)
                     else:
                         trace=s.run(a.duration,a.probe,max_events=a.max_events,sample_period=a.sample_period,
-                                    trace=not a.no_trace,engine=a.engine,max_samples=a.max_samples)
+                                    trace=not a.no_trace,engine=a.engine,max_samples=a.max_samples,profile=a.profile_callbacks)
                         if a.csv: export_csv(a.csv,trace)
-                        result={"final":s.state(),"samples":len(trace),"trace":trace if not a.csv else None}
+                        result={"samples":len(trace),"time_ps":s.time_ps}
+                        if not a.compact:result.update(final=s.state(),trace=trace if not a.csv else None)
                         if a.csv:result["trace_path"]=str(Path(a.csv).resolve())
                     result["execution"]=s.last_run
                     if a.transactions:result["transactions"]=s.transactions();result["registers"]=s.registers()
+        if a.compact and isinstance(result,dict):
+            if {"nodes","connections","revision"}<=result.keys():
+                result={"name":result.get("name"),"revision":result["revision"],"nodes":len(result["nodes"]),"connections":len(result["connections"])}
+            elif a.command=="run":
+                result.pop("trace",None);result.pop("final",None)
         print(json.dumps({"schema":1,"ok":exit_code==0,"result":result},allow_nan=False)); return exit_code
     except (ValidationError,ValueError,OSError,KeyError,TypeError) as e:
-        result={"schema":1,"ok":False,"error":str(e)}
+        result={"schema":1,"ok":False,"error":str(e),"code":getattr(e,"code","INVALID_REQUEST")}
+        if hasattr(e,"diagnostics"):result["diagnostics"]=e.diagnostics
         if hasattr(e,"details"):result["execution"]=e.details
         print(json.dumps(result)); return 2

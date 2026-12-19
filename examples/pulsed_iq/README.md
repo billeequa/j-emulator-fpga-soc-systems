@@ -2,7 +2,7 @@
 
 A closed-loop simulation of a detuned resonator with coherent 20 MHz IF transmission and reception, signed fixed-point FPGA PI, and an independent Python ARM-like task. This is a normalized laboratory model, **not commissioned RF firmware or a device-specific hardware design**. The emulator itself is unchanged.
 
-The graph was built with `jem new/add/import/connect/bus/map/ports/check`, then exercised through its persistent TCP interface. No project manifest was hand-authored. Recreate it from the repository root:
+The graph was originally built with individual J-Emulator commands. v0.8.1 rebuilds all 84 operations through one transactional `jem apply` followed by targeted port and strict checks (three CLI calls total); pass `--legacy` to use the original individual operations. No project manifest was hand-authored. Recreate it from the repository root:
 
 ```sh
 PYTHONPATH=. python3 examples/pulsed_iq/experiments/build.py /tmp/my-pulsed-iq
@@ -57,6 +57,23 @@ PYTHONPATH=. python3 examples/pulsed_iq/experiments/verify.py --save examples/pu
 ```
 
 This launches the plant, ARM, and emulator service as separate processes, sends configuration and live gain changes to the ARM via TCP, runs two pulses and an intentional saturation test, checks exact PI words and SSB samples, and checks closed-loop tracking and analytic free ringdown. It prints JSON and exits nonzero on failure. The saved captures can be used with `jem plot --trace-file` or external analysis.
+
+## Managed session (v0.8.1)
+
+Launch the reviewed plant and ARM peers and shared browser/CLI service with one command. Leave ports 8871–8873 free.
+
+```sh
+python3 -m jem session examples/pulsed_iq --trust
+```
+
+In a separate terminal:
+
+```sh
+python3 examples/pulsed_iq/experiments/control.py configure '{"enable":true}'
+python3 -m jem call measure --args "$(python3 -c 'import json; print(json.dumps({"definition":json.load(open("examples/pulsed_iq/experiments/measurements.json"))}))')"
+```
+
+The resulting compact JSON contains three assertions (complex flat-top RMS, drive bound, off-state residual) and no waveform payload. Start this measurement from reset. The browser at http://127.0.0.1:8765 uses that same simulation. Ctrl+C stops the session and its peers.
 
 ## Interactive operation
 

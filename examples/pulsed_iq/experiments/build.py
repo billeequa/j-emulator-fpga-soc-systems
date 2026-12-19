@@ -4,13 +4,15 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import sys
 
-def build(destination, source):
+def build(destination, source, *, legacy=False):
     destination = Path(destination).resolve()
     source = Path(source).resolve()
     commands = []
-    def cli(action, *args, **params):
+    operations = []
+    def invoke(action, *args, **params):
         argv = [sys.executable, "-m", "jem", action, str(destination), *map(str, args)]
         for k, v in params.items():
             argv += ["--param", k + "=" + json.dumps(v, separators=(",", ":"))]
@@ -20,6 +22,16 @@ def build(destination, source):
         if result.returncode or not response["ok"]: raise RuntimeError(f"{argv}: {response}")
         commands.append([action, *map(str,args), *[f"{k}={json.dumps(v)}" for k,v in params.items()]])
         return response["result"]
+    def cli(action,*args,**params):
+        if legacy:return invoke(action,*args,**params)
+        if action=="new":return None
+        if action=="add":operation={"op":"add","kind":args[0],"id":args[1],"params":params}
+        elif action=="import":operation={"op":"import","kind":args[0],"id":args[1],"source":str(args[2]),"params":params}
+        elif action=="connect":operation={"op":"connect","from":args[0],"to":args[1]}
+        elif action=="bus":operation={"op":"bus","id":args[0],"latency":args[2]}
+        elif action=="map":operation={"op":"map","bus":args[0],"address":args[1],"node":args[2],"access":args[4] if len(args)>3 else "rw"}
+        else:raise ValueError(action)
+        operations.append(operation)
     def add(kind, name, x, y, **params):
         cli("add",kind,name,x=x,y=y,**params)
     def wire(src, dst):
@@ -52,9 +64,6 @@ def build(destination, source):
         inputs={"drive":"real","phase":{"type":"uint","width":2}},
         outputs={"out":"real","phase":{"type":"uint","width":2},"i":"real","q":"real","drive_i":"real","drive_q":"real"})
     add("sampled_adc","adc",1430,980,latency_cycles=1,**conv)
-    # No project.json access: schema and ports are obtained from CLI.
-    ports=cli("ports")
-    assert ports["config"]["widths"]["ack"]==32 and "tick" in ports["ddc"]["outputs"]
     for name in ("gi","gq","sp","ff","commit"): wire("shadow_"+name+".out","config."+name)
     wire("arm_clk.out","arm.clk");wire("boot.out","arm.reset")
     cli("map","llrf","0x1014","config","--access","ro")
@@ -72,27 +81,37 @@ def build(destination, source):
     wire("duc.out","dac.a");wire("dac.out","plant.drive");wire("dac_phase.out","plant.phase")
     wire("plant.out","adc.a");wire("plant.phase","adc_phase1.a");wire("adc_phase1.out","adc_phase2.a")
     wire("adc_phase2.out","ddc.phase");wire("adc.out","ddc.sample");wire("adc.valid","ddc.valid")
-    report=cli("check","--policy","strict")
-    # External source is intentionally not imported into the sim's runtime; the TCP nodes
-    # connect to independent processes. Preserve source files in their language workspaces.
-    for sub,name in (("processor","arm.py"),("environment","plant.py")):
-        src=source/sub/name
-        dest=destination/"src"/sub/name
-        if src.resolve()!=dest.resolve():shutil.copy2(src,dest)
+    # External sources are independent peers, not plug-ins. Batch attaches them as
+    # authored files in the same validated transaction as the graph.
+    if not legacy:
+        for sub,name in (("processor","arm.py"),("environment","plant.py")):
+            operations.append({"op":"attach","source":str(source/sub/name),"destination":f"src/{sub}/{name}"})
+        with tempfile.TemporaryDirectory() as tmp:
+            definition=Path(tmp)/"operations.json"
+            definition.write_text(json.dumps({"schema":1,"operations":operations}))
+            batch=invoke("apply",definition,"--create","devices/cyclone-v-sx-c6.json","--policy","strict")
+            assert batch["validation"]["valid"]
+    else:
+        for sub,name in (("processor","arm.py"),("environment","plant.py")):
+            shutil.copy2(source/sub/name,destination/"src"/sub/name)
+    ports=invoke("ports")
+    assert ports["config"]["widths"]["ack"]==32 and "tick" in ports["ddc"]["outputs"]
+    report=invoke("check","--policy","strict")
     # Copy adjunct experiment scripts/layouts, never the source project manifest.
     home=Path(__file__).resolve().parent
-    for name in ("build.py","control.py","verify.py"):
+    for name in ("build.py","control.py","verify.py","services.json","measurements.json"):
         src=home/name;dest=destination/"experiments"/name
         if src.is_file() and src.resolve()!=dest.resolve():shutil.copy2(src,dest)
     for src in (home.parent/"layouts").glob("*.json"):
         dest=destination/"layouts"/src.name
         if src.resolve()!=dest.resolve():shutil.copy2(src,dest)
-    print(json.dumps({"passed":True,"operations":len(commands),"resources":report["resources"],"warnings":report["warnings"]}))
+    print(json.dumps({"passed":True,"cli_calls":len(commands),"batch_operations":len(operations),"resources":report["resources"],"warnings":report["warnings"]}))
     return commands
 
 if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination")
     parser.add_argument("--source-dir",type=Path,default=Path(__file__).resolve().parents[1]/"src")
+    parser.add_argument("--legacy",action="store_true",help="Use individual CLI commands for comparison")
     opts=parser.parse_args()
-    build(opts.destination,opts.source_dir)
+    build(opts.destination,opts.source_dir,legacy=opts.legacy)

@@ -1,0 +1,12 @@
+{
+  "schema":1,
+  "duration":"32us",
+  "sample_period":"100ns",
+  "bindings":{"i":"plant.i","q":"plant.q","ri":"config.sp_i","rq":"config.sp_q","drive":"pi_i.drive"},
+  "decode":{"ri":{"width":16,"fraction":14,"signed":true},"rq":{"width":16,"fraction":14,"signed":true},"drive":{"width":16,"fraction":14,"signed":true}},
+  "measurements":[
+    {"id":"flat-top_complex_rms","metric":"rms","expression":"hypot(i-ri,q-rq)","window":{"start":"15us","end":"17us"},"maximum":0.01},
+    {"id":"I_drive_bound","metric":"maximum","expression":"abs(drive)","maximum":1},
+    {"id":"off_residual","metric":"rms","expression":"hypot(i,q)","window":{"start":"29us"},"maximum":0.001}
+  ]
+}

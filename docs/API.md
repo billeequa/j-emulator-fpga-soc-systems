@@ -1,4 +1,4 @@
-# Practical API notes (v0.8)
+# Practical API notes (v0.8.1)
 
 ## Graph and HDL
 
@@ -213,3 +213,7 @@ See [fixed-point DSP and experiment API](FIXED_DSP.md) for signed/unsigned fixed
 ## Streaming, serial and storage IP (v0.8)
 
 See [streaming IP](STREAMING.md) for ready/valid timing, resource sharing, clocks, fixed formats and peripheral behavior. `catalog`, `ports`, `check`, `resources` and `run` expose machine-readable interfaces, estimates, scheduling parameters and state.
+
+## Agent interfaces (v0.8.1)
+
+See [the agent guide](AGENT_GUIDE.md) or run `python -m jem agent-guide --commands`. Batch construction, targeted IP/schema and graph queries, preflight diagnostics, scalar measurements, fingerprint/diff, and a shared local browser/CLI session use the same project and simulator operations. Legacy single mutation response shapes remain compatible; the new batch returns compact changes by default.

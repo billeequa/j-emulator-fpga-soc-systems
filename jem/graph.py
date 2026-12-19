@@ -148,6 +148,7 @@ def elaborate(self,policy=None):
             domains[i]={parent["inputs"][domain]}
             if parent["kind"]=="dual_port_ram" and port=="conflict":domains[i]={parent["inputs"]["clk"],parent["inputs"]["clk2"]}
         else:domains[i]=set().union(*(domains[j] for j in n["inputs"].values()))
+    for i,n in enumerate(nodes):n["clock_domains"]=sorted(nodes[j]["id"] for j in domains[i])
     clocks_report={n["id"]:{"period_ps":n["period_exact_ps"],"first_edge_ps":n["first"],
                                "first_edge_fraction":{"numerator":n["first_rem"],"denominator":n["half_den"]},
                                "quantization":"floor, <1ps before jitter", "jitter_ps":n["param"], "duty_cycle_nominal":0.5}

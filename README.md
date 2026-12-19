@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.8.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.8.1 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -18,6 +18,20 @@ python3 -m jem serve demo
 ```
 
 Open http://127.0.0.1:8765 for the graphical editor; stop with Ctrl+C. The CLI emits versioned JSON and returns nonzero on errors or failed verification. Use `python3 -m jem --help` and `python3 -m jem catalog` to discover commands and ports.
+
+## Agentic development (v0.8.1)
+
+Start with the [CLI agent guide](docs/AGENT_GUIDE.md), including internal structure, command/readback contracts, units and verification conventions.
+
+```sh
+python3 -m jem agent-guide --text
+python3 -m jem agent-guide --commands
+python3 -m jem describe fixed_pi
+python3 -m jem diagnose examples/digital --policy strict
+python3 -m jem signals examples/digital --filter '*count*'
+```
+
+Use `apply PROJECT operations.json --dry-run` to stage a batch of edits and inspect its diagnostics/diff; omit dry-run to publish one revision. `--create PROFILE` creates a new project, `--full` optionally returns the manifest. `measure` returns bounded scalar metrics and assertions. `session PROJECT --trust` and `call ACTION --args JSON` let a CLI agent operate the same local simulation as the browser, including optional reviewed Python peers. Existing individual commands remain available; `--compact` before a command reduces readback.
 
 ## Projects are folders
 

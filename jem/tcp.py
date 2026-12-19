@@ -155,16 +155,31 @@ def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
     def dispatch(action,args):
         nonlocal sim,trace
         if action=="describe":return {"interfaces":project.interfaces(),"validation":project.check()}
+        if action=="block":
+            from .metadata import block
+            return block(args["kind"],args.get("params"),project.root)
+        if action=="signals":
+            from .agent_graph import GraphIndex
+            return GraphIndex(project).search(args.get("filter",""),args.get("limit",100),args.get("offset",0),args.get("internal",False))
         if action=="reset":
             if sim:sim.close()
             sim=None;trace=[];return {"time_ps":0}
         if action=="analyze":return evaluate(args["definition"],trace)
+        if action=="measure" and args.get("last_capture"):
+            from .measurement import evaluate as measured
+            return measured(args["definition"],trace)
         if sim is None:sim=project.build(trust=trust)
         if action=="state":return sim.state()
         if action=="peek":return {"time_ps":sim.time_ps,"values":{name:sim.peek(name) for name in args["signals"]}}
         if action=="set":sim.set(args["signal"],args["value"]);return sim.state()
+        if action=="measure":
+            from .measurement import acquire as measured
+            trace,result=measured(sim,args["definition"],duration=args.get("duration"),sample_period=args.get("sample_period"),max_events=args.get("max_events",100000))
+            result["execution"]=sim.last_run
+            return result
         if action=="run":
-            trace=sim.run(args.get("duration","100ns"),args.get("probes"),sample_period=args.get("sample_period"),trace=args.get("trace",True),max_events=args.get("max_events",100000),max_samples=args.get("max_samples",10001))
+            trace=sim.run(args.get("duration","100ns"),args.get("probes"),sample_period=args.get("sample_period"),trace=args.get("trace",True),max_events=args.get("max_events",100000),max_samples=args.get("max_samples",10001),profile=args.get("profile_callbacks",False))
+            if args.get("compact"):return {"samples":len(trace),"time_ps":sim.time_ps,"execution":sim.last_run}
             return {"final":sim.state(),"trace":trace,"execution":sim.last_run}
         if action=="step":return {"final":sim.step(args["clock"],args.get("edges",1)),"execution":sim.last_run}
         if action=="registers":return {"registers":sim.registers(),"transactions":sim.transactions()}

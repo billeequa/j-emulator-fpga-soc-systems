@@ -84,6 +84,7 @@ def describe(node,root):
         h=parse_verilog(safe_source(root,p.get("source")),k=="verilog_seq",p.get("parameters"))
         return {"ports":list(h["inputs"]),"outputs":list(h["outputs"]),"inputs":h["inputs"],"widths":h["outputs"],
                 "primary_output":h["output"],"clock":h["clocks"][0] if len(h["clocks"])==1 else None,"clocks":h["clocks"],
+                "optional_ports":[port for port in h["inputs"] if not any(port in d["inputs"] for d in h["drivers"].values())],
                 "input_types":{port:"clock" if port in h["clocks"] else "uint" for port in h["inputs"]},
                 "output_types":{port:"uint" for port in h["outputs"]},"signed_ports":h["signed_ports"],"parameters":h["parameters"]}
     w=1 if k in ONE_BIT or k=="clock" else 64 if k in REAL else width(p.get("width",32 if k=="mmio_register" else 12 if k in ("sampled_adc","sampled_dac") else 8))
@@ -110,7 +111,12 @@ def describe(node,root):
     types.update({port:spec[0] for port,spec in extra_outputs(k,p).items()})
     types.update({port:spec[0] for port,spec in n.get("output_specs",{}).items()})
     if n.get("type")=="real":types["out"]="real"
-    return {"optional_ports":n.get("optional_ports",[]),"fixed_format":n.get("fixed_format"),"fixed_outputs":n.get("fixed_output_specs",{"out":n["fixed_format"]} if "fixed_format" in n else {}),"fixed_inputs":n.get("fixed_inputs",{}),"ports":ports,"outputs":list(widths),"inputs":{port:input_spec(n,port)[1] for port in ports},
+    estimate=None
+    if CATALOG[k][2]=="fpga" and k!="subsystem":
+        n.setdefault("lowered",k);n["ports"]=ports
+        estimate=dict.fromkeys(("logic","registers","dsp","ram_bits","io_pins"),0)
+        resources(n,estimate)
+    return {"optional_ports":(["a","b","irq","reset"] if k in ("processor_mmio","tcp_processor") else n.get("optional_ports",[])),"fixed_format":n.get("fixed_format"),"fixed_outputs":n.get("fixed_output_specs",{"out":n["fixed_format"]} if "fixed_format" in n else {}),"fixed_inputs":n.get("fixed_inputs",{}),"ports":ports,"outputs":list(widths),"inputs":{port:input_spec(n,port)[1] for port in ports},
             "input_types":{port:input_spec(n,port)[0] for port in ports},
             "widths":widths,"clock":"clk" if "clk" in ports else None,"real":n.get("type")=="real" or k in REAL,
-            "output_types":types}
+            "output_types":types,"nominal_resource_estimate":estimate,"timing":n.get("stream_details",n.get("fixed_details"))}

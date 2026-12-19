@@ -1,5 +1,6 @@
 """ctypes binding to the native event kernel."""
 import ctypes as ct
+import time
 import csv
 import hashlib
 from collections import OrderedDict
@@ -68,6 +69,7 @@ class Simulation:
         self.ids={n["id"]:i for i,n in enumerate(self.nodes)}
         self.aliases=self.report["aliases"]
         self.errors=[]; self.keep=[]; self.handle=None;self.last_run=None
+        self.profile_enabled=False;self.profile_data={}
         self._native_safe=not any(n["kind"].startswith("python") or n["kind"] in ("processor_mmio","real_expression","tcp_component","tcp_processor") for n in self.nodes)
         self.bus=BusRuntime(validate_buses(project.data.get("buses",{}),self.nodes))
         self.peers=[];self.tasks={}; self._issued=[]; self._host_result=None
@@ -141,6 +143,15 @@ class Simulation:
         except BaseException:
             self.close()
             raise
+    def _profile_callback(self,n,f):
+        def call(*args):
+            if not self.profile_enabled:return f(*args)
+            start=time.perf_counter_ns()
+            try:return f(*args)
+            finally:
+                stat=self.profile_data.setdefault(n["id"],{"calls":0,"wall_ns":0,"kind":n["kind"]})
+                stat["calls"]+=1;stat["wall_ns"]+=time.perf_counter_ns()-start
+        return call
     def _peer(self,n):
         from .tcp import Peer
         peer=Peer(n);self.peers.append(peer)
@@ -159,7 +170,7 @@ class Simulation:
                 for i,((name,spec),v) in enumerate(zip(n["output_specs"].items(),result)):
                     out[i]=bits(v) if spec[0]=="real" else v
             except Exception as e:self.errors.append(f"{n['id']} at {t}ps: {e}")
-        return EXT_CB(invoke)
+        return EXT_CB(self._profile_callback(n,invoke))
     def _task(self,n,build):
         peer=None
         if n["kind"]=="tcp_processor":
@@ -196,7 +207,8 @@ class Simulation:
             try:
                 inp=TaskInput(2,task["status"],task["data"],int(task["first"]),t,task["state"],a,b,param,int(task["irq_pending"]),int(task["irq_level"]))
                 out=TaskOutput(0,0,0,0,0,task["state"],old)
-                dispatch(inp,out)
+                if self.profile_enabled:self._profile_callback(n,dispatch)(inp,out)
+                else:dispatch(inp,out)
                 if out.reserved or out.operation not in OPS:
                     raise ValidationError("Invalid task request")
                 task["first"]=False;task["state"]=out.state
@@ -232,7 +244,7 @@ class Simulation:
                 except Exception as e:
                     self.errors.append(f"{n['id']} at {t}ps: {e}")
                     return 0
-            return signature(invoke)
+            return signature(self._profile_callback(n,invoke))
         lib=compile_lib(path,build); self.keep.append(lib)
         entry="jem_evaluate_real" if is_real else "jem_evaluate"
         try: return signature((entry,lib))
@@ -315,9 +327,15 @@ class Simulation:
         if r<0: raise ValidationError("Cannot reverse time")
         self._check()
         return r
-    def run(self,duration,probes=None,max_events=100_000,*,sample_period=None,trace=True,engine="auto",max_samples=100001):
+    def run(self,duration,probes=None,max_events=100_000,*,sample_period=None,trace=True,engine="auto",max_samples=100001,profile=False):
         from .execution import run
-        return run(self,duration,probes,max_events,sample_period,trace,engine,max_samples)
+        self.profile_enabled=bool(profile);self.profile_data={}
+        try:return run(self,duration,probes,max_events,sample_period,trace,engine,max_samples)
+        finally:
+            self.profile_enabled=False
+            if profile and self.last_run is not None:
+                entries=[{"node":n,**stats} for n,stats in self.profile_data.items()]
+                self.last_run["callback_profile"]={"nodes":sorted(entries,key=lambda v:-v["wall_ns"]),"scope":"host Python/TCP callbacks and modeled processor dispatch; C kernel not individually timed"}
     def step(self,clock,edges=1,max_events=100_000,*,engine="auto"):
         from .execution import step
         return step(self,clock,edges,max_events,engine)

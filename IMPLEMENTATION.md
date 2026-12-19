@@ -1,4 +1,4 @@
-# Implementation status — v0.8
+# Implementation status — v0.8.1
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -13,8 +13,8 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 | Environment | Binary64, analytic RF and arbitrary waveforms, noise, IQ arithmetic, real FIR/IIR, sampled delays and converters, Euler/exact scalar/RK4 solvers | Continuous delay, richer RF channels, nonlinear vector/adaptive dynamics |
 | Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments, sweeps and windowed comparison metrics; independent rational fixed-point tests | Full replay manifests and independent hardware comparisons |
 | Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts, grid preflight, line-plot zoom/cursor | Streaming capture, replay, richer GUI |
-| Clients | JSON CLI, Python API, browser editor, mathematical plot panel, persistent loopback TCP control | Manual GUI testing and parity |
-| External processes | Synchronous named typed TCP ports; separate Python processor with MMIO; versioned framed protocol | Asynchronous and real-time pacing, bulk transfer and replay |
+| Clients | JSON CLI, Python API, browser editor, shared browser/CLI session, TCP control; transactional batches, live IP descriptions, graph queries and scalar measurements | Manual GUI testing, richer native profiling |
+| External processes | Synchronous named typed TCP ports; separate Python processor with MMIO; managed reviewed Python peer startup/logs/cleanup | Asynchronous and real-time pacing, bulk transfer and replay |
 
 ## Verification and performance
 
@@ -32,6 +32,13 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Shared integer-picosecond event time; coincident rising edges sample old register outputs and commit together.
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
+
+## v0.8.1 verification
+
+- 101 automated tests pass, including atomic/dry-run/stale-revision edits, staged source rollback, diagnostics, all IP schemas, scalar measurement preflight, exact signed decoding, shared session, peer lifecycle and callback profiling.
+- A mixed-system example rebuilt with 84 batched operations and only three CLI invocations (apply, ports, check), versus 85 individual calls; 0.28 s versus 6.12 s on this host, including Python startup, with identical strict resource estimates. Its 12 original end-to-end checks and three new managed-session measurement assertions all pass.
+- CLI-readable [agent guide](docs/AGENT_GUIDE.md) describes layers, typed interfaces, commands and response contracts. Browser service and JS syntax checks pass; interactive visual verification remains outstanding.
+- Batches validate once and publish one manifest revision; draft diagnostics collect local port issues before authoritative elaboration. Source additions roll back on ordinary error; filesystem-wide crash-atomicity and lock-free concurrent editing are not claimed. Scalar measurements use bounded captured samples; they do not certify between-sample behavior. Host callback profiling is opt-in, not native per-node profiling.
 
 ## v0.8 verification
 

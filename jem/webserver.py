@@ -20,7 +20,8 @@ def browser_safe(value):
     return value
 
 class Workspace:
-    def __init__(self,path):
+    def __init__(self,path,trust=False):
+        self.trust=trust
         self.path=manifest_path(path)
         self.sim=None
         self.revision=None
@@ -58,6 +59,48 @@ class Workspace:
             from .analysis import evaluate
             return evaluate(body["definition"],self.trace)
         if action=="describe":return interfaces(body.get("nodes",[]),p.root)
+        if action=="block":
+            from .metadata import block
+            return block(body["kind"],body.get("params"),p.root)
+        if action in ("inspect","signals","trace_path","diagnose","suggest","connection","fingerprint"):
+            from . import agent_graph as g
+            if action=="inspect":return g.inspect_project(p,body.get("node"))
+            if action=="fingerprint":return g.fingerprint(p)
+            if action=="diagnose":return g.diagnose(p,body.get("policy"))
+            if action=="signals":return g.GraphIndex(p).search(body.get("filter",""),body.get("limit",100),body.get("offset",0),body.get("internal",False))
+            if action=="trace_path":return g.GraphIndex(p).path(body["signal"],body.get("direction","upstream"),body.get("depth",8),body.get("limit",100))
+            if action=="suggest":return g.suggestions(p,body["destination"],body.get("limit",30))
+            draft=Project(p.path,body["project"]) if "project" in body else p
+            return g.connection(draft,body["source"],body["destination"])
+        if action=="layout_draft":
+            from .agent_graph import layout
+            data=body["project"]
+            if data.get("revision")!=p.data.get("revision"):raise ValidationError("Project changed on disk; reload")
+            return layout(Project(p.path,data)).data
+        if action=="apply":
+            from .agent_edit import apply
+            definition=body["definition"]
+            if not self.trust and body.get("trust") is not True and any(isinstance(o,dict) and o.get("op") in ("import","attach") for o in definition.get("operations",[])):
+                raise ValidationError("Session file imports require explicit trust")
+            result=apply(self.path,definition,base=p.root,dry_run=body.get("dry_run",False),draft=body.get("draft",False),policy=body.get("policy"),full=body.get("full",False))
+            if result["applied"]:self.close()
+            return result
+        if action=="batch":
+            actions=body["actions"]
+            if not isinstance(actions,list) or not 1<=len(actions)<=64:raise ValidationError("Expected 1..64 session actions")
+            results=[]
+            for index,entry in enumerate(actions):
+                name=entry["action"]
+                if name=="batch":raise ValidationError("Nested batch unsupported")
+                args=dict(entry.get("args",{}))
+                if body.get("trust") is True:args.setdefault("trust",True)
+                try:results.append(self.dispatch(name,args))
+                except ValidationError as e:
+                    e.diagnostics=[{"code":"SESSION_ACTION_FAILED","index":index,"message":str(e)}];raise
+            return {"results":results,"completed":len(results)}
+        if action=="measure" and body.get("last_capture"):
+            from .measurement import evaluate
+            return evaluate(body["definition"],self.trace)
         if action=="group":
             if body.get("revision")!=p.data.get("revision"):raise ValidationError("Project changed on disk; reload")
             p.group(body["id"],body["members"]).save();self.close();return p.data
@@ -113,11 +156,18 @@ class Workspace:
         if action=="check": return p.check()
         if action=="reset":
             self.close(); return {"time_ps":0,"values":{}}
-        if action in ("run","step","set","registers","transact","capture","spectrum","plot_run"):
+        if action in ("run","step","set","registers","transact","capture","spectrum","plot_run","state","peek","measure"):
             rev=p.data["revision"]
             if not self.sim or self.revision!=rev:
-                self.close(); self.sim=p.build(trust=body.get("trust") is True); self.revision=rev
+                self.close(); self.sim=p.build(trust=self.trust or body.get("trust") is True); self.revision=rev
             assert self.sim
+            if action=="peek":return {"time_ps":self.sim.time_ps,"values":{n:self.sim.peek(n) for n in body["signals"]}}
+            if action=="state":return self.sim.state() if not body.get("compact") else {"time_ps":self.sim.time_ps,"execution":self.sim.last_run}
+            if action=="measure":
+                from .measurement import acquire
+                self.trace,result=acquire(self.sim,body["definition"],duration=body.get("duration"),sample_period=body.get("sample_period"),max_events=min(body.get("max_events",100000),1000000))
+                result["execution"]=self.sim.last_run
+                return result
             if action=="plot_run":
                 from .analysis import acquire
                 try:
@@ -145,12 +195,13 @@ class Workspace:
             if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1)),"execution":self.sim.last_run}
             if action=="set":
                 self.sim.set(body["id"],body["value"]); return {"final":self.sim.state()}
-            trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False))
+            trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False),profile=body.get("profile_callbacks",False))
             self.trace=trace
+            if body.get("compact"):return {"samples":len(trace),"time_ps":self.sim.time_ps,"execution":self.sim.last_run}
             return {"trace":trace,"final":self.sim.state(),"execution":self.sim.last_run}
         raise ValidationError("Unknown action")
-def serve(path,port=8765):
-    workspace=Workspace(path)
+def serve(path,port=8765,*,trust=False):
+    workspace=Workspace(path,trust=trust)
     # Fail before binding if the document is missing or malformed.
     Project.load(path)
     token=secrets.token_urlsafe(32)
@@ -158,7 +209,7 @@ def serve(path,port=8765):
         def local(self):
             return self.headers.get("Host") in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
         def reply(self,obj,status=200,mime="application/json"):
-            data=json.dumps(browser_safe(obj),allow_nan=False).encode() if mime=="application/json" else obj
+            data=json.dumps(obj if self.headers.get("X-Jem-Client")=="cli" else browser_safe(obj),allow_nan=False).encode() if mime=="application/json" else obj
             self.send_response(status); self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
@@ -175,7 +226,8 @@ def serve(path,port=8765):
                 if self.path=="/api/project":
                     p=Project.load(workspace.path)
                     return self.reply({"ok":True,"result":{"project":p.data,"catalog":catalog_info(),"profiles":PROFILES,
-                       "components":subsystem_catalog(p.root),"interfaces":interfaces(p.data["nodes"],p.root),"targets":target_catalog(p.root)}})
+                       "components":subsystem_catalog(p.root),"interfaces":interfaces(p.data["nodes"],p.root),"targets":target_catalog(p.root),
+                       "current":workspace.sim.state() if workspace.sim and workspace.revision==p.data["revision"] else None}})
                 self.reply({"ok":False,"error":"Not found"},404)
             except Exception as e: self.reply({"ok":False,"error":str(e)},400)
         def do_POST(self):
@@ -190,6 +242,8 @@ def serve(path,port=8765):
                 self.reply({"ok":True,"result":result})
             except Exception as e:
                 error={"ok":False,"error":str(e)}
+                if hasattr(e,"diagnostics"):error["diagnostics"]=e.diagnostics
+                if hasattr(e,"code"):error["code"]=e.code
                 if hasattr(e,"details"):error["execution"]=e.details
                 if hasattr(e,"final"):error["final"]=e.final
                 self.reply(error,400)

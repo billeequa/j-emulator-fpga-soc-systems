@@ -1,0 +1,7 @@
+{
+  "schema":1,
+  "services":[
+    {"id":"plant","source":"src/environment/plant.py","ready":"Plant ready","timeout_seconds":10},
+    {"id":"arm","source":"src/processor/arm.py","ready":"ARM ready","timeout_seconds":10}
+  ]
+}

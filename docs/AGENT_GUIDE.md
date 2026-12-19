@@ -1,0 +1,151 @@
+# J-Emulator agent guide (v0.8.1)
+
+This is the entry point for CLI agents developing a saved project. Run `python -m jem agent-guide --text` for this document; `python -m jem agent-guide --commands` adds live CLI usage and flags in JSON. `python -m jem --version` identifies the installed release. No proprietary simulators or third-party packages are needed.
+
+## Architecture and invariants
+
+| Layer | Responsibility |
+|---|---|
+| `project.json` | Versioned canonical graph: devices, nodes, typed connections, MMIO maps, parameters and graphical positions. `revision` increments on saved edits. |
+| `src/fpga/*.v` | Validated, explicitly limited two-state Verilog subset; compiled into native expressions. |
+| `src/processor/*.c,*.py` | Modeled timed processor tasks and independent TCP software. Actual ARM instruction execution is not yet implemented. |
+| `src/environment/*.py,*.c` | Environment models, independent TCP peers, ordinary user-authored code. |
+| `components/*.json`, `targets/*.json` | Reusable subsystem definitions and pinned device resource assumptions. |
+| `experiments/*.json,*.py`, `layouts/*.json` | Reproducible experiments, measurements and mathematical instruments. `experiments/services.json` optionally describes managed peer processes. |
+| `runs/` | Generated capture and service logs; not authored source. |
+| `jem/project.py`, `graph.py`, `hierarchy.py`, `wiring.py` | Shared project API and final authoritative graph elaboration, flattening and validation. |
+| `jem/ip.py`, `metadata.py`, `fixed.py`, `stream.py`, `rf.py` | IP configuration, discoverable parameter descriptions and typed port/timing metadata. |
+| `jem/kernel.c`, native C modules, `sim.py`, `execution.py` | Deterministic event kernel, native execution, C/Python callbacks and bounded observations. |
+| `jem/agent_edit.py`, `agent_graph.py`, `measurement.py` | Transactional project editing, targeted graph queries, diagnostics and sampled verification. |
+| `jem/cli.py`, `webserver.py`, `session.py`, `tcp.py` | CLI, browser and external control interfaces; same project/kernel functions. |
+
+Never infer physical hardware timing or fit from resource budgets. Clocks have exact rational periods and integer-picosecond event timestamps. Coincident rising edges sample old state and commit together. Bit vectors are raw unsigned words unless explicitly decoded; fixed-point ports carry a separate signed/unsigned Q format. HDL signed outputs still appear as raw words in traces. No implicit type cast, clock-domain crossing, truncation or numerical scaling is permitted in wiring. `config.ack` may be a public alias of a flattened signal called `config`; use public names for probes and query elaboration for actual MMIO mappings. All sources must remain separate ordinary language files.
+
+Source import, executable models and TCP peers require explicit trust when executed; validation never executes imported source. The local session is not an Internet-facing service. Use `--trust` only with reviewed code and peer manifests.
+
+## Output contract
+
+Normal CLI responses are one versioned JSON object, not human-oriented logs.
+
+| Situation | Exit | Response |
+|---|---:|---|
+| Success | 0 | `{"schema":1,"ok":true,"result":{...}}` |
+| Verification/measurement fails or diagnostic/preflight rejects | 1 | `ok:false` with a structured `result` including passed/valid/compatible and diagnostics or measurements |
+| Invalid request, failed final batch validation, I/O/runtime error | 2 | `{"schema":1,"ok":false,"error":"...","code":"..."}`; diagnostics/execution when available |
+| Long-running server | — | Readiness line on stdout; use its local API until stopped |
+
+Argparse syntax errors use its standard usage message and exit 2. Do not assume a failed response means virtual time stayed unchanged: invalid preflight should not advance time, but event limits and runtime failures can leave a partially advanced simulation. Inspect `execution.end_time_ps` where available. A successful transport response from a session can contain a failed engineering measurement (`result.passed:false`); evaluate both. Browser JSON converts integers beyond JavaScript's exact integer range to decimal strings; CLI session calls retain lossless JSON integers. Explicit raw integers/literal strings are appropriate for wide registers.
+
+For older single-operation mutations, full project document is returned for compatibility. Use global `--compact` before the subcommand to get name, node/connection counts and revision; use batch `apply` for concise diffs. `run --no-trace` avoids acquiring traces; `--compact run` omits final state and samples from the returned JSON but still acquires requested traces unless no-trace is also set.
+
+## Preferred authoring workflow
+
+1. `new` or `clone`; choose target with `catalog` / `retarget --dry-run`.
+2. `describe KIND` for parameter schema and actual interface; `ports PROJECT` for instance-specific ports.
+3. Save native HDL/C/Python as separate files; submit `apply` operations with sources, parameters, connections and MMIO mappings.
+4. `diagnose PROJECT` for multiple local errors; `check PROJECT --policy strict` for authoritative resource and timing validation.
+5. `inspect`, `signals`, `trace-path` and `suggest` to discover/query exact endpoints.
+6. `run`, `measure`, `verify` or `experiment`; use persistent session for repeated configuration, plotting, register transactions and targeted readbacks.
+7. Save measurement definitions, references and chosen capture artifacts; use `diff` to compare project variants.
+
+### Atomic batch
+
+```json
+{
+  "schema": 1,
+  "expected_revision": 0,
+  "operations": [
+    {"op":"add","kind":"clock","id":"clk","params":{"period":"10ns"}},
+    {"op":"add","kind":"counter","id":"count","params":{"width":"[15..0]"}},
+    {"op":"connect","from":"clk.out","to":"count.clk"},
+    {"op":"layout"}
+  ]
+}
+```
+
+```sh
+python -m jem apply demo operations.json --create small --dry-run --policy strict
+python -m jem apply demo operations.json --create small --policy strict
+```
+
+Readback: `applied`, `dry_run`, operation count, `revision_before/after`, `changes.nodes.added/removed/changed/changes`, connection additions/removals, device/bus changes, `files_added`, `validation.valid/diagnostics/resources/limits`. `--full` includes the project document. File sources are relative to the operations file; absolute explicit source paths also work. In a session they are relative to the project folder. `expected_revision` is optional, but use it to reject stale edits. Standard batch validation is final elaboration (project policy unless overridden); `--draft` explicitly allows incomplete graphs. Dry-run never publishes. Failure includes operation index for an operation error or validation diagnostics for final graph errors. File-producing operations stage new source files and never overwrite existing source. Config-only batches mutate a private in-memory graph. Final manifest replacement is atomic; added-file publishing is rolled back on ordinary error, not a crash-safe multi-file filesystem transaction. Simultaneous independent file writers are not locked.
+
+Accepted operations:
+- `add {kind,id,params}`, `edit {id,params}`, `import {kind,id,source,params}`, `attach {source,destination}` (new file in authored directory);
+- `remove {id}`, `connect {from,to}`, `disconnect {to}`;
+- `device {id,profile}`, `retarget {id,profile}`, `bus {id,latency}`, `map {bus,address,node,access}`, `group {id,members}`, `layout`.
+
+`connect PROJECT FROM TO --dry-run` gives `compatible` plus offered/expected port specs or diagnostic; ordinary CLI connect checks local types/width/format/driver overlap immediately. `--draft` bypasses that check. CDC and combinational-cycle checks require final elaboration; `suggest` only suggests exact type/width/format matches, not guaranteed safe wires. Use explicit synchronizers/storage or a reviewed asynchronous interface.
+
+## Discovery and inspection readbacks
+
+| Command | Result fields and use |
+|---|---|
+| `catalog [--kind KIND] [--workspace fpga]` | All block names, ports, workspaces, target catalogs; targeted kind returns description. |
+| `describe KIND [--param KEY=VALUE] [--project PROJECT]` | `parameter_schema`, `example_params`, `instance_params`, `interface` (ports, widths, types, optional inputs, fixed formats, available timing metadata), notes and `interface_error` if source/params missing. Descriptions are discovery aids; validators govern dependent constraints. |
+| `ports PROJECT` | Map of authored node IDs to inferred interfaces, including dynamic HDL/subsystem pins. Incomplete invalid blocks may be omitted; use diagnose. |
+| `inspect PROJECT [NODE_OR_SIGNAL]` | Project overview or node parameters/interface, connections, detailed flattened signals/consumers and resource estimates. |
+| `signals PROJECT --filter 'loop*' --limit 30 --offset 0` | Paginated `total`, signal IDs, public aliases, type, signedness, width, fixed format, clock domains, consumer counts. `--internal` includes generated wiring nodes. Requires valid graph. |
+| `trace-path PROJECT SIGNAL --direction upstream --depth 8 --limit 100` | Bounded dependency graph, `nodes`, directed `edges` with destination pin, `truncated`. Stateful feedback is allowed. |
+| `suggest PROJECT INPUT` | Candidate exact-type outputs, total count; no implicit CDC or wiring changes. |
+| `diagnose PROJECT [--policy strict]` | `valid`, structured `diagnostics[{code,message,severity,...}]`, total/omitted count, resources and limits if valid. Local draft issues plus authoritative elaboration error. |
+| `check PROJECT`, `resources PROJECT` | Detailed clocks, solver choices, model limits, component/device resource allocations, fixed and stream schedules, aliases, warnings. |
+| `fingerprint PROJECT` | SHA-256 of saved graph and authored source/config files (not external/runtime state). |
+| `diff PROJECT OTHER [--sources]` | Node additions/removals and parameter/position field differences, wiring additions/removals, changed buses/devices; optional authored file hashes. |
+| `layout PROJECT --dry-run` | Proposed deterministic workspace layout. Omit dry run to save; placement is schematic only. |
+
+## Remaining project and execution commands
+
+| Commands | Readback summary |
+|---|---|
+| `new`, `clone`, `add`, `edit`, `import`, `remove`, `disconnect`, `group`, `device`, `bus`, `map` | Saved project data and revision (or compact counts). |
+| `retarget --dry-run` | Before/after target, fit, conflicts and report; no saved mutation. |
+| `header` | Generated C register header path. |
+| `registers`, `transact` | Address, access, width, current value, timestamp and timed transaction status/log; transaction status 0 is successful. |
+| `run --duration 10us --probe X --sample-period 100ns` | Final state, sample count, time-indexed trace and execution report. `--clock CLK --edges N` steps clock edges instead. `--csv FILE` saves traces; `--no-trace` avoids allocation; `--profile-callbacks` reports host callback time/calls by node (not C kernel profiling). |
+| `capture`, `spectrum`, `plot` | Trigger capture, spectral bins, mathematical instrument plots/measurements. Saved definitions allow later reanalysis from `--trace-file`. |
+| `verify PROJECT REFERENCE` | Passed comparisons, failures, observed values, metrics, project/reference/direct-source identities. |
+| `experiment PROJECT DEFINITION` | Sweep cases, timed checks and comparison metrics. |
+| `accuracy`, `benchmark` | Independent analytic convergence tests, correctness, synthetic throughput and memory measurements. |
+
+Execution report: `engine`, `requested_engine`, `fallback_reasons`, start/end virtual time, events, samples, wall_seconds, termination, budgets. Native-batched simulation remains limited to eligible graph workloads. TCP/Python callbacks and timed processor transactions use the reference engine. Maximum events/samples are intentional safety limits; use sparse observations and bounded captures.
+
+### Measurements without trace payloads
+
+```json
+{
+  "schema":1,
+  "duration":"2us",
+  "sample_period":"10ns",
+  "bindings":{"y":"plant","r":"reference"},
+  "measurements":[
+    {"id":"tracking","metric":"rms_error","expression":"y","reference":"r","maximum":0.01,"window":{"start":"1us"}},
+    {"id":"peak","metric":"maximum","expression":"abs(y)","maximum":1.1}
+  ]
+}
+```
+
+`python -m jem measure PROJECT measurements.json --trust` acquires one bounded trace, returns only scalar results; `--save-trace FILE` makes the capture available; `--trace-file FILE` reuses one. `bindings` reference probe names; safe mathematical expressions use those bindings and relative `time` in seconds or absolute `time_ps`. For raw signed/fixed data, set `"decode":{"y":{"width":16,"fraction":14,"signed":true}}` (explicit; no guessing). Metrics: minimum, maximum, mean, rms, final, peak_to_peak, rms_error, max_abs_error, overshoot (target/reference, direction), settling_time_ps (target/reference, tolerance), latency_ps (reference expression, threshold), first_violation_ps (lower/upper), fraction_nonzero. Windows are relative to the capture origin. Optional `minimum`/`maximum` assert scalar bounds. First violation passes when no violation occurs; unobserved latency or unachieved settling is null and fails. Readback: `passed`, sample count, origin/end times, maximum sample interval, list of IDs, metrics, scalar values, limits, window and pass/fail. These are sampled estimates, not proof of between-sample behavior.
+
+## Shared session and external programs
+
+```sh
+python -m jem session PROJECT --port 8765 --trust
+python -m jem call inspect --port 8765
+python -m jem call run --port 8765 --args '{"duration":"1us","probes":["count"],"sample_period":"10ns","compact":true}'
+python -m jem call peek --port 8765 --args '{"signals":["count"]}'
+```
+
+Open http://127.0.0.1:8765 to operate the same simulation. Session actions: `state` (compact optional), `peek`, `set` (id/value), `run`, `step`, `registers`, `transact`, `measure` (definition, last_capture optional), `plot_run`, `plot_analyze`, `reset`, `block`, `inspect`, `signals`, `trace_path`, `diagnose`, `suggest`, `connection`, `apply` and bounded sequential `batch` (`{"actions":[{"action":"peek","args":{"signals":["count"]}}]}`). Batch session runs are sequential, not reversible; a failed later action does not undo earlier time advancement. Structural edits reset the simulation. Browser refresh obtains the updated saved graph; a CLI agent should not overwrite a stale GUI revision. For a headless existing JSON-lines endpoint use `serve-tcp` and `jem.tcp.ControlClient` (independent simulator, limited frame sizes); it also supports compact run, measure, block and signal search.
+
+Optional `experiments/services.json` lists explicitly trusted independent Python programs:
+
+```json
+{"schema":1,"services":[{"id":"plant","source":"src/environment/model.py","args":["--port","8766"],"ready":"Model ready","timeout_seconds":10}]}
+```
+
+The managed session launches them as ordinary Python processes without a shell, waits for the declared stdout readiness marker, saves logs under `runs/services/`, and stops the child processes when it exits. No additional package or agent framework. Review scripts, paths and ports before using --trust. Do not start a second simulator against the same single-session peer. Readiness markers are not a health-monitoring or hard real-time guarantee.
+
+## Boundaries
+
+v0.8.1 improves the development interface, not the scope of the supported HDL or physics. Full ARM emulation, compiled multirate reductions, general checkpoints/replay, unbounded streaming trace storage, per-native-node performance sampling and placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.

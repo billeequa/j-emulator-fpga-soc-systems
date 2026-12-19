@@ -3,7 +3,7 @@
 <meta name="jem-token" content="__TOKEN__"><title>J-Emulator</title><link rel="stylesheet" href="/style.css"></head>
 <body>
 <header><div class="brand"><span class="logo">J</span><div><b>J-Emulator</b><small id="projectName">Loading project</small></div></div>
-<div class="toolbar"><button id="reload">Reload</button><button id="save">Save project</button><button id="check">Validate</button><button id="group">Group blocks</button><button id="back" hidden>Back to project</button><button class="primary" id="run">▶ Run</button><button id="reset">Reset</button></div></header>
+<div class="toolbar"><button id="reload">Reload</button><button id="save">Save project</button><button id="check">Validate</button><button id="group">Group blocks</button><button id="autoLayout">Auto layout</button><button id="back" hidden>Back to project</button><button class="primary" id="run">▶ Run</button><button id="reset">Reset</button></div></header>
 <div class="workspace"><aside class="palette"><h2>Components</h2><input id="search" placeholder="Find a block…" aria-label="Search components"><div id="palette"></div></aside>
 <main><nav id="tabs" aria-label="Workspace"></nav>
 <section class="canvasWrap"><div class="canvasInfo"><b id="viewTitle">System</b><label>Bit range for next pin <input id="bitRange" placeholder="7..4 or 0" size="10"></label><span>Drag blocks · select an output, then an input</span></div><div id="canvas"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div><div class="zoom"><button id="minus" aria-label="Zoom out">−</button><span id="zoom">100%</span><button id="plus" aria-label="Zoom in">+</button></div></section>
