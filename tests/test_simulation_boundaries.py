@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from jem import Project, ValidationError
 from jem.agent_edit import apply
+from jem.analysis import evaluate
 from jem.repro import read, replay
 
 
@@ -160,6 +161,33 @@ class SimulationBoundaryTests(unittest.TestCase):
             self.assertEqual(s.time_ps, 0)
         with self.assertRaisesRegex(ValidationError, "identity mismatch"):
             replay(p, read(record, "record"))
+
+    def test_spi_decoder_matches_spi_master(self):
+        for mode in range(4):
+            p = Project.new(self.root).add("clock","clk",period="10ns")
+            for name,w,x in (("tx",8,0xA6), ("rx",8,0x53), ("send",1,1), ("hold",1,0)):
+                p.add("constant",name,width=w,value=x)
+            p.add("spi_master","m",width=8,mode=mode,half_period_cycles=2)
+            p.add("spi_slave","s",width=8,mode=mode)
+            for source,pin in (("tx.out","m.a"), ("rx.out","s.a"), ("send.out","m.valid"),
+                               ("hold.out","m.out_ready"), ("hold.out","s.out_ready"),
+                               ("clk.out","m.clk"), ("clk.out","s.clk"), ("m.sclk","s.sclk"),
+                               ("m.cs_n","s.cs_n"), ("m.mosi","s.b"), ("s.miso","m.b")):
+                p.connect(source,pin)
+            pins = {"d":"m.mosi", "c":"m.sclk", "s":"m.cs_n"}
+            cfg = dict(mode="spi", spi_mode=mode, bindings=pins, expression="d", clock="c", select="s")
+            with self.subTest(mode=mode), p.build("strict") as s:
+                rows = s.run("370ns", list(pins.values()))
+                self.assertEqual((s.peek("s"), s.peek("m")), (0xA6, 0x53))
+                r = evaluate(cfg, rows)["protocol"]
+                self.assertEqual((r["total_words"], r["partial_words"], r["ambiguous_words"]),
+                                 (1, 0, mode & 1))
+                self.assertEqual(r["words"][0]["value"], 0xA6)
+                # Removing the last full clock period must still yield a partial word.
+                cut = [row for row in rows if row["time_ps"] < 290000]
+                cut.append({**cut[-1], "time_ps":290000, "m.cs_n":1})
+                r = evaluate(cfg, cut)["protocol"]
+                self.assertEqual((r["total_words"], r["partial_words"]), (0, 1))
 
 
 if __name__ == "__main__":

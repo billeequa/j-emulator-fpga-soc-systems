@@ -37,6 +37,11 @@ Hold reset through at least one rising edge of each clock on dual-clock RAM
 and FIFOs. Each side resets its outputs on its own edge. RAM contents survive
 reset. Resetting both FIFO pointers discards queued words.
 
+For a directly connected SPI master and slave on the same fabric clock,
+use `half_period_cycles` of at least 2. At 1 the master samples MISO on the
+same edge on which the slave updates it and receives the previous bit.
+A faster slave clock can provide the intervening edge.
+
 ## Architecture tradeoffs
 
 FIR performs ceil(taps/multipliers) compute edges (including capture) followed by one output-consumption edge. CORDIC/DDS similarly require ceil(iterations/iterations_per_cycle) compute edges plus consumption. FFT captures N inputs, computes (N/2)log2(N)/butterflies_per_cycle edges, then drains N outputs. It uses a single frame buffer modeled as registers, not a continuous pipelined FFT or a proven BRAM banking design. Each radix-2 stage scales by 1/2 and quantizes; overflow/inexact flags accumulate for the frame. If supplied, FIR `sample_period` and FFT `frame_period` are checked against their minimum schedules. Resource estimates reflect multiplier sharing, not the number of arithmetic operations per entire frame.

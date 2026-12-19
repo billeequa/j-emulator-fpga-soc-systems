@@ -127,7 +127,9 @@ carrier/timing recovery or constellation decisions are inferred.
 UART requires at least eight observations per bit; samples near bit centers,
 with start detection uncertain by an acquisition interval. SPI takes the
 selected sampled clock edge and reports ambiguity when data/select change
-at the same observed timestamp; capture should begin with select inactive.
+at the same observed timestamp. In modes 1 and 3, a final sampling edge
+coincident with deselection completes the word and marks it ambiguous.
+Begin the capture with select inactive.
 Neither decoder establishes analog/protocol timing compliance or detects
 transitions between samples. Scope averaging is sample-aligned, with min/max
 envelope rather than analog intensity persistence. Digital trigger capture
