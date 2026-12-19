@@ -286,6 +286,20 @@ For `--json`, emit a single versioned object on stdout, keep human logs on stder
 }
 ```
 
+### Agent-oriented CLI contract
+
+The CLI is a first-class automation interface for both human operators and coding agents. Every functional operation must be possible without a browser, interactive prompt, or dependence on visual interpretation. Return enough information for a client to discover the system, select an operation, understand its result, correct failures and verify a design independently. Do not require an agent-specific framework or service.
+
+- **Discoverability:** expose machine-readable command capabilities, accepted arguments, defaults, types, units, constraints and examples; list available components, device profiles, IP blocks, ports (direction, type, width, clock domain, optionality), parameters and supported source formats. Return stable hierarchical identifiers and project-relative source paths.
+- **Inspection:** provide structured queries for project topology, connected and unconnected ports, inferred types and widths, source bindings, register maps and access permissions, clocks, reset state, resource consumption/limits and model capabilities. Support filtering by device, subsystem, signal or time interval.
+- **Action results:** report the operation, resolved target, project/build/session identity and revision, what changed, resulting identifiers and relevant before/after values. For validation and build, return individual checks, warnings, errors, build status and resource estimates; distinguish unsupported features, unknown estimates and actual failures.
+- **Execution results:** include start/end virtual time, requested and achieved stopping conditions, event/edge counts, termination reason, selected signal values, transaction results, assertion outcomes and trace statistics. Distinguish success, timeout, cancellation, assertion failure and partial execution. Preserve exact wide integers and explicit units in machine-readable output.
+- **Actionable diagnostics:** use stable diagnostic codes, severity, affected component/port/address, conflicting values or constraints, source path/line/column and virtual timestamp where applicable. Include corrective options when known. Never substitute a silent approximation for unsupported behavior or imply a successful change when it failed.
+- **Bounded responses:** return concise summaries by default; offer detailed inspection, selectors, limits and pagination, and CSV/JSON trace or log artifact paths for large data. Explicitly report truncation, dropped records and continuation information. Do not overwhelm the client with every signal value on every clock edge unless requested.
+- **Reliability:** maintain documented, versioned JSON response schemas, consistent exit codes and predictable stdout/stderr separation. Support noninteractive operation, explicit trust and mutation controls, revision checks, deterministic seeds, repeatable experiments and testable outputs. Keep GUI and CLI semantics aligned through the shared project/API layer.
+
+Acceptance: an agent given only the CLI help and machine-readable results must be able to create a project, choose a device, discover compatible ports, wire and validate a design, diagnose and fix an intentional type/width error, run a bounded experiment, inspect values and register transactions, verify an assertion, and save a reproducible project without opening the GUI. Test both successful and failing responses against the documented schemas.
+
 ## 10. Instruments, tests and reproducibility
 
 A probe observes without changing model behavior. A modeled instrument has ordinary ports, sampling, bandwidth and loading. Keep these distinct in both interfaces. R1 must provide a triggered time-domain viewer, logic traces, register and memory inspection, event logs, I/Q plots, spectrum analysis and resource reports. Build frequency-response measurements from scripted excitation and capture. Share traces and calculations with CLI exports. Record units, sample times, decimation, window and normalization with measurement results.
