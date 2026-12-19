@@ -32,6 +32,57 @@ class SimulationBoundaryTests(unittest.TestCase):
                                      ((b == 1) << 63, bool(b) << 32, (b == 1) << 31,
                                       (2**64 - 1) if b == 1 else 0))
 
+    def test_synchronous_reset_waits_for_read_clock(self):
+        for block in ("dual_port_ram", "dual_clock_fifo"):
+            p = Project.new(self.root)
+            p.add("clock", "a", period="10ns").add("clock", "b", period="25ns")
+            for name, width, value in (("data",8,0xAB), ("addr",2,0), ("one",1,1),
+                                       ("zero",1,0), ("rst",1,0)):
+                p.add("constant", name, width=width, value=value)
+            p.add(block, "dut", width=8, depth=4)
+            drives = {"clk":"a", "clk2":"b", "reset":"rst", "a":"data"}
+            if block == "dual_port_ram":
+                drives.update(b="addr", c="one", d="data", e="addr", f="zero")
+                port, width, expected, read_time = "dut.q", 8, 0xAB, 25
+            else:
+                drives.update(valid="one", out_ready="zero")
+                port, width, expected, read_time = "dut.valid", 1, 1, 50
+            for pin, signal in drives.items():
+                p.connect(signal + ".out", "dut." + pin)
+            p.add("register", "watch", width=width)
+            p.connect(port, "watch.a").connect("b.out", "watch.clk")
+            for engine in ("native", "reference"):
+                with self.subTest(block=block, engine=engine), p.build("strict") as sim:
+                    sim.run(f"{read_time + 1}ns", engine=engine, trace=False)
+                    self.assertEqual(sim.peek(port), expected)
+                    sim.set("rst", 1)
+                    sim.run("10ns", engine=engine, trace=False)
+                    held = sim.peek(port)
+                    sim.run("14ns", engine=engine, trace=False)
+                    self.assertEqual((held, sim.peek("watch"), sim.peek(port)),
+                                     (expected, expected, 0))
+                    sim.set("one", 0)
+                    sim.set("rst", 0)
+                    sim.run("75ns", engine=engine, trace=False)
+                    self.assertEqual(sim.peek(port), 0xAB if block == "dual_port_ram" else 0)
+
+    def test_read_edge_does_not_reset_fifo_writer(self):
+        p = Project.new(self.root).add("clock", "w", period="10ns").add("clock", "r", period="25ns")
+        for name, v in (("x",1), ("valid",1), ("sink",0), ("reset",0)):
+            p.add("constant", name, width=1, value=v)
+        p.add("dual_clock_fifo", "fifo", width=1, depth=2)
+        for pin, name in (("clk","w"), ("clk2","r"), ("a","x"), ("valid","valid"),
+                          ("out_ready","sink"), ("reset","reset")):
+            p.connect(name+".out", "fifo."+pin)
+        with p.build("strict") as s:
+            s.run("21ns", trace=False)
+            self.assertEqual(s.peek("fifo.ready"), 0)
+            s.set("reset", 1)
+            s.run("4ns", trace=False)
+            self.assertEqual(s.peek("fifo.ready"), 0)
+            s.run("5ns", trace=False)
+            self.assertEqual(s.peek("fifo.ready"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -63,7 +63,25 @@ static void stream_ram(Sim *s,Node *n,uint64_t *o,int wr,int rd){
 static uint64_t stream_compute(Sim *s,size_t i){
     Node *n=&s->nodes[i];Storage *m=&s->storage[i];uint64_t *o=m->words;const uint64_t *t=n->table;
     int wr=s->rise[n->clk],rd=n->clk2>=0?s->rise[n->clk2]:wr;
-    if(sinput(s,n,SI_RESET)){stream_reset(n,m);mark(s,i);return o[SO_DATA];}
+    if(sinput(s,n,SI_RESET)){
+        /* Power-up initializes both domains. A synchronous reset only changes
+         * registers belonging to a domain that has a rising edge now. */
+        if(t[0]==ST_RAM){
+            if(wr)o[SO_DATA]=0;
+            if(rd)o[SO_Q]=0;
+            o[SO_CONFLICT]=0;
+        }else if(t[0]==ST_ASYNC){
+            if(wr){
+                o[16]=o[18]=o[19]=0; /* write pointer and synchronized read pointer */
+                o[SO_READY]=1;
+            }
+            if(rd){
+                o[17]=o[20]=o[21]=0; /* read pointer and synchronized write pointer */
+                o[SO_DATA]=o[SO_LEVEL]=o[SO_VALID]=0;
+            }
+        }else stream_reset(n,m);
+        mark(s,i);return o[SO_DATA];
+    }
     int put=wr&&o[SO_READY]&&sinput(s,n,SI_VALID);
     int take=rd&&o[SO_VALID]&&sinput(s,n,SI_READY);
     uint64_t a=sinput(s,n,SI_A);
