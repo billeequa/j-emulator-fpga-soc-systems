@@ -29,10 +29,10 @@ def width(value,label="signal"):
 def input_spec(n,port):
     from .project import REAL
     k=n["kind"];p=n["params"];w=n["width"]
-    if k in ("verilog","verilog_seq"):return n["port_specs"][port]
+    if "port_specs" in n:return n["port_specs"][port]
     if port=="clk":return ("clock",1)
-    if (k in REAL and k!="dac") or k=="adc":return ("real",64)
-    if k=="dac":return ("uint",width(p.get("width",8)))
+    if (k in REAL and k not in ("dac","sampled_dac")) or k in ("adc","sampled_adc"):return ("real",64)
+    if k in ("dac","sampled_dac"):return ("uint",width(p.get("width",12 if k=="sampled_dac" else 8)))
     if port in ("irq","reset") or (k in ("register_enable","reset_register","reset_counter") and port=="b"):
         return ("uint",1)
     if k=="ram":

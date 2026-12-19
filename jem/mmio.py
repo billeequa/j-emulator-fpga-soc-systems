@@ -43,7 +43,7 @@ def validate_buses(data,nodes):
             regs[a]={"node":node,"access":access,"width":ids[node]["width"]}
         buses[name]={"latency_ps":latency,"registers":regs}
     for n in nodes:
-        if n["kind"]=="processor_mmio" and n["params"].get("bus") not in buses:
+        if n["kind"] in ("processor_mmio","tcp_processor") and n["params"].get("bus") not in buses:
             raise ValidationError(f"{n['id']}: choose an existing bus")
     return buses
 

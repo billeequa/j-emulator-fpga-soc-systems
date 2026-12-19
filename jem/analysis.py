@@ -1,0 +1,132 @@
+"""Shared mathematical virtual instruments. No GUI dependency."""
+import math
+import cmath
+import statistics
+from .math_expr import Expression,bounded
+from .instrument import fft
+from .project import ValidationError,ticks
+from .execution import TRACE_CELLS
+
+def bindings(config):
+    if not isinstance(config,dict) or config.get("schema",1)!=1:raise ValidationError("Plot schema must be 1")
+    b=config.get("bindings",{})
+    if not isinstance(b,dict) or not 1<=len(b)<=64 or any(not isinstance(k,str) or not k.isidentifier() or k in ("time","time_ps","pi","e") or not isinstance(v,str) for k,v in b.items()):
+        raise ValidationError("Use 1..64 named signal bindings")
+    return b
+
+def metrics(values):
+    if not values:return {"samples":0}
+    maximum=max(abs(x) for x in values)
+    rms=maximum*math.sqrt(math.fsum((v/maximum)**2 for v in values)/len(values)) if maximum else 0
+    return {"samples":len(values),"minimum":min(values),"maximum":max(values),"mean":statistics.fmean(values),"rms":rms}
+
+def evaluate(config,rows):
+    b=bindings(config)
+    if not isinstance(rows,list) or not rows or len(rows)*(len(b)+1)>TRACE_CELLS:raise ValidationError("Plot requires a bounded captured trace")
+    # CLI data keep full integer timestamps; use relative seconds for display.
+    times=[ticks(r["time_ps"]) for r in rows]
+    if any(t<s for s,t in zip(times,times[1:])):raise ValidationError("Trace timestamps must be nondecreasing")
+    env=[{"time":(t-times[0])*1e-12,"time_ps":t,**{k:r[v] for k,v in b.items()}} for t,r in zip(times,rows)]
+    names=set(b)|{"time","time_ps"}
+    def vals(expression):
+        e=Expression(expression,names)
+        return [e(row) for row in env]
+    def interval():
+        if len(times)<2 or (dt:=times[1]-times[0])<=0 or any(t-s!=dt for s,t in zip(times,times[1:])):raise ValidationError("Analysis requires a uniform sample grid")
+        return dt*1e-12
+    def line(label,x,y,unit="",style="line"):
+        return {"label":label,"x":x,"y":y,"unit":unit,"style":style,"metrics":metrics(y)}
+    kind=config.get("mode","plot")
+    out={"schema":1,"name":config.get("name","Instrument"),"mode":kind,"time_origin_ps":times[0],"samples":len(rows),"series":[]}
+    if kind=="plot":
+        traces=config.get("traces",[])
+        if not isinstance(traces,list) or not 1<=len(traces)<=32 or len(rows)*len(traces)>TRACE_CELLS:raise ValidationError("Plot requires 1..32 bounded traces")
+        x=vals(config.get("x","time"));out["x_label"]=config.get("x_label","Time (s)" if config.get("x","time")=="time" else config["x"])
+        for tr in traces:
+            y=vals(tr["expression"]);transform=tr.get("transform")
+            if transform=="unwrap":
+                for j in range(1,len(y)):y[j]=y[j-1]+math.remainder(y[j]-y[j-1],2*math.pi)
+            elif transform in ("integral","derivative"):
+                z=[0.]
+                for j in range(1,len(y)):
+                    h=(times[j]-times[j-1])*1e-12
+                    if not h:raise ValidationError("Calculus requires strictly increasing timestamps")
+                    z.append(z[-1]+h*(y[j]+y[j-1])/2 if transform=="integral" else (y[j]-y[j-1])/h)
+                y=z
+            elif transform is not None:raise ValidationError("Unknown trace transform")
+            for v in y:bounded(v)
+            out["series"].append(line(tr.get("label",tr["expression"]),x,y,tr.get("unit",""),tr.get("style","line")))
+    elif kind in ("spectrum","transfer","spectrogram"):
+        dt=interval();real_values=vals(config.get("expression",next(iter(b))))
+        imag=config.get("imaginary")
+        signal=[complex(a,c) for a,c in zip(real_values,vals(imag))] if imag else real_values
+        def bins(signal):
+            n=len(signal);a=fft(signal)
+            indices=list(range(n//2,n))+list(range(n//2)) if imag else list(range(n//2+1))
+            f=[(i-n if i>=n//2 and imag else i)/(n*dt) for i in indices]
+            amp=[abs(a[i])/n*(1 if imag or i in (0,n//2) else 2) for i in indices]
+            return f,amp,a,indices
+        out["x_label"]="Frequency (Hz)"
+        if kind=="spectrum":
+            f,a,_,_=bins(signal);out["series"].append(line("Amplitude",f,a))
+            k=max(range(len(a)),key=a.__getitem__);out["peak"]={"frequency_hz":f[k],"amplitude":a[k]}
+        elif kind=="transfer":
+            f,_,a,indices=bins(signal);ref=fft(vals(config["reference"]))
+            # Bins without excitation cannot identify a transfer function.
+            threshold=max(abs(v) for v in ref)*1e-12
+            selected=[(freq,a[i]/ref[i]) for freq,i in zip(f,indices) if abs(ref[i])>threshold]
+            if not selected:raise ValidationError("Reference spectrum has no excited bins")
+            f=[v[0] for v in selected];h=[v[1] for v in selected]
+            out["series"]=[line("Magnitude",f,[abs(v) for v in h]),line("Phase",f,[cmath.phase(v) for v in h],"rad")]
+            out["omitted_bins"]=len(indices)-len(selected)
+        else:
+            size=config.get("window",256);hop=config.get("hop",size//2 if type(size)==int else 0)
+            if type(size)!=int or type(hop)!=int or size<2 or size>len(signal) or hop<1 or size&(size-1):raise ValidationError("Invalid spectrogram window/hop")
+            if ((len(signal)-size)//hop+1)*size>TRACE_CELLS:raise ValidationError("Spectrogram exceeds cell limit")
+            z=[];centers=[]
+            for j in range(0,len(signal)-size+1,hop):
+                f,a,_,_=bins(signal[j:j+size]);z.append(a);centers.append((times[j]-times[0])*1e-12+(size-1)*dt/2)
+            out["heatmap"]={"time_s":centers,"frequency_hz":f,"amplitude":z,"window":size,"hop":hop}
+    elif kind=="fft2":
+        dt=interval();width=config.get("row_size",0);n=len(rows)
+        if type(width)!=int or width<2 or width>65536 or width&(width-1) or n%width:raise ValidationError("FFT2 row size must be a power of two dividing sample count")
+        height=n//width
+        if height<2 or height>65536 or height&(height-1):raise ValidationError("FFT2 row count must be a power of two")
+        a=vals(config["expression"]);q=vals(config["imaginary"]) if "imaginary" in config else [0]*n
+        transformed=[fft([complex(x,y) for x,y in zip(a[j:j+width],q[j:j+width])]) for j in range(0,n,width)]
+        cols=[fft([r[k] for r in transformed]) for k in range(width)]
+        order=lambda z:list(range(z//2,z))+list(range(z//2))
+        fast=[(k-width if k>=width//2 else k)/(dt*width) for k in order(width)]
+        slow=[(j-height if j>=height//2 else j)/(dt*width*height) for j in order(height)]
+        out["heatmap"]={"x":fast,"y":slow,"values":[[abs(cols[k][j])/n for j in order(height)] for k in order(width)],
+                        "x_label":"Fast frequency (Hz)","y_label":"Slow frequency (Hz)"}
+    elif kind=="delay":
+        dt=interval();a=vals(config["reference"]);c=vals(config["expression"]);n=len(a)
+        lag=config.get("max_lag",min(100,n//2))
+        if type(lag)!=int or not 0<=lag<n or n*(2*lag+1)>2_000_000:raise ValidationError("Correlation work limit exceeded")
+        a0=statistics.fmean(a);c0=statistics.fmean(c);a=[v-a0 for v in a];c=[v-c0 for v in c]
+        if not any(a) or not any(c):raise ValidationError("Delay requires two nonconstant signals")
+        scale=max(abs(v) for v in a)*max(abs(v) for v in c)
+        if not math.isfinite(scale) or not scale:raise ValidationError("Correlation scale outside range")
+        lags=list(range(-lag,lag+1))
+        y=[math.fsum(a[j]*c[j+k]/scale for j in range(max(0,-k),min(n,n-k)))/n for k in lags]
+        best=max(range(len(y)),key=lambda i:abs(y[i]))
+        out["delay"]={"samples":lags[best],"seconds":lags[best]*dt,"correlation":y[best],"method":"mean-removed bounded cross-correlation"}
+        out["x_label"]="Lag (s)";out["series"]=[line("Correlation",[k*dt for k in lags],y)]
+    elif kind=="latency":
+        threshold=config.get("threshold",.5);a=vals(config["reference"]);c=vals(config["expression"])
+        def crossing(values):
+            return next((times[j] for j in range(1,len(times)) if values[j-1]<threshold<=values[j]),None)
+        start,end=crossing(a),crossing(c)
+        if start is None or end is None or end<start:raise ValidationError("No ordered pair of rising crossings in trace")
+        out["delay"]={"start_ps":start,"end_ps":end,"delay_ps":end-start,"seconds":(end-start)*1e-12,"method":"first observed rising crossings"}
+        out["x_label"]="Time (s)"
+        out["series"]=[line("Reference",vals("time"),a,style="step"),line("Output",vals("time"),c,style="step")]
+    else:raise ValidationError("Unknown instrument mode")
+    return out
+
+def acquire(sim,config,duration=None,period=None,max_events=100000):
+    b=bindings(config)
+    trace=sim.run(duration if duration is not None else config.get("duration","100ns"),
+                  list(dict.fromkeys(b.values())),sample_period=period if period is not None else config.get("sample_period"),max_events=max_events)
+    return trace,evaluate(config,trace)

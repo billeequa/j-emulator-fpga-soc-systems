@@ -8,10 +8,11 @@
 #include <float.h>
 _Static_assert(sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024, "binary64 required");
 enum { CONST, CLOCK, COUNTER, REG, ADD, XOR, AND, OR, NOT, MUL, CALLBACK,
-       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B, MUX, EQ, LT, SLICE, CONCAT, ZERO_EXT, SIGN_EXT, ACCUM, MAC, SHIFT_REG, SYNC, ROM, PWM, EDGE, POWER_RESET, REAL_MUL, REAL_SUB, LINEAR_STATE, ODE, EXPR, FIR, SIGNED_LT, STATE_SPACE, STATE_VIEW };
+       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B, MUX, EQ, LT, SLICE, CONCAT, ZERO_EXT, SIGN_EXT, ACCUM, MAC, SHIFT_REG, SYNC, ROM, PWM, EDGE, POWER_RESET, REAL_MUL, REAL_SUB, LINEAR_STATE, ODE, EXPR, FIR, SIGNED_LT, STATE_SPACE, STATE_VIEW, GENERATOR, WAVEFORM, MODULATOR, NOISE, REAL_DELAY, REAL_FIR, SAMPLED_ADC, SAMPLED_DAC, REAL_CLIP, REAL_SIN, REAL_COS, REAL_HYPOT, REAL_ATAN2, IQ_MULTIPLY, IQ_ROTATE, IQ_CONJUGATE, IQ_POLAR, IQ_CARTESIAN, RF_VIEW, TCP_EDGE, TCP_VIEW, REAL_IIR };
 typedef uint64_t (*Callback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 typedef uint64_t (*TaskCallback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 typedef uint64_t (*ExprCallback)(const uint64_t *);
+typedef void (*ExternalCallback)(const uint64_t *,uint64_t,uint64_t *);
 typedef double (*RealCallback)(double,double,uint64_t,double,double);
 typedef struct {
     int kind, a, b, clk, c, d, input_width, frac_bits, is_real;
@@ -22,6 +23,7 @@ typedef struct {
     ExprCallback expr_fn;
     const uint64_t *table;
     double coefficient;
+    ExternalCallback external;
 } Node;
 #include "storage.c"
 typedef struct {
@@ -45,6 +47,14 @@ static uint64_t value(Sim *s,int i) { return i<0 ? 0 : s->v[i]; }
 static int sampled_model(int k){return k==INTEGRATOR||k==LINEAR_STATE||k==ODE||k==STATE_SPACE;}
 static void acquire(Sim *s,size_t i){Node *n=&s->nodes[i];s->storage[i].held_a=value(s,n->a);s->storage[i].held_b=value(s,n->b);}
 #include "dynamics.c"
+static void mark(Sim *s,size_t i);
+#include "rf.c"
+static uint64_t jittered(Node *n,Storage *m,uint64_t ideal){
+    if(!n->param)return ideal;
+    uint64_t j=n->param,offset=mix64(n->table[0]+UINT64_C(0x9e3779b97f4a7c15)*++m->count)%(2*j+1);
+    uint64_t base=ideal-j;
+    return UINT64_MAX-base<=offset?UINT64_MAX:base+offset;
+}
 static uint64_t compute(Sim *s,size_t i) {
     Node *n=&s->nodes[i];
     uint64_t a=value(s,n->a), b=value(s,n->b), p=n->param, old=s->v[i];
@@ -67,6 +77,13 @@ static uint64_t compute(Sim *s,size_t i) {
         case REAL_SUB: return bits(real(a)-real(b));
         case LINEAR_STATE: case ODE: return dynamics_compute(s,i,a,b,old);
         case STATE_SPACE:return state_space_edge(s,i,real(a));
+        case GENERATOR: case WAVEFORM: case MODULATOR: case NOISE: case REAL_DELAY: case REAL_FIR:
+        case SAMPLED_ADC: case SAMPLED_DAC: case REAL_IIR: case REAL_CLIP: case REAL_SIN: case REAL_COS:
+        case REAL_HYPOT: case REAL_ATAN2: case IQ_MULTIPLY: case IQ_ROTATE: case IQ_CONJUGATE:
+        case IQ_POLAR: case IQ_CARTESIAN:return rf_compute(s,i,a,b,old);
+        case RF_VIEW:return s->storage[n->a].held_a;
+        case TCP_EDGE:n->external(s->v,s->time,s->storage[i].words);return s->storage[i].words[0];
+        case TCP_VIEW:return s->storage[n->a].words[p];
         case STATE_VIEW:return s->storage[n->a].words[p];
         case RAM: return ram_edge(&s->storage[i],a,b,value(s,n->c),value(s,n->d),n->mask);
         case FIFO: return fifo_edge(&s->storage[i],a,b,value(s,n->c),old,n->mask);
@@ -113,7 +130,7 @@ static void settle(Sim *s) {
         size_t i=s->order[k];
         int kind=s->nodes[i].kind;
         /* Imported algebraic models can depend on virtual time. */
-        if(!s->incremental||s->dirty[i]||kind==CALLBACK||kind==REAL_CALLBACK){
+        if(!s->incremental||s->dirty[i]||kind==CALLBACK||kind==REAL_CALLBACK||kind==GENERATOR||kind==WAVEFORM){
             s->dirty[i]=0;
             update(s,i,checked(s,i,compute(s,i)&s->nodes[i].mask));
         }
@@ -145,16 +162,25 @@ Sim *jem_create(const Node *nodes,size_t n,const size_t *order,size_t count,cons
     for(size_t i=0;i<n;i++) {
         s->v[i]=nodes[i].init&nodes[i].mask;
         if(nodes[i].kind==SYNC)s->storage[i].aux=s->v[i];
-        if(nodes[i].kind==RAM || nodes[i].kind==FIFO || nodes[i].kind==FIR || nodes[i].kind==STATE_SPACE) {
+        if(nodes[i].kind==RAM || nodes[i].kind==FIFO || nodes[i].kind==FIR || nodes[i].kind==STATE_SPACE || nodes[i].kind==REAL_DELAY || nodes[i].kind==REAL_FIR || nodes[i].kind==REAL_IIR || nodes[i].kind==SAMPLED_ADC || nodes[i].kind==SAMPLED_DAC || nodes[i].kind==TCP_EDGE) {
             s->storage[i].depth=(size_t)nodes[i].param;
-            s->storage[i].words=calloc(s->storage[i].depth,sizeof(uint64_t));
+            s->storage[i].words=calloc(s->storage[i].depth?s->storage[i].depth:1,sizeof(uint64_t));
             if(!s->storage[i].words){jem_free(s);return NULL;}
             if(nodes[i].kind==STATE_SPACE){size_t dim=s->storage[i].depth;memcpy(s->storage[i].words,nodes[i].table+dim*dim+dim,dim*sizeof(uint64_t));}
         }
         s->next[i]=UINT64_MAX;
         if(nodes[i].kind==CLOCK||nodes[i].kind==POWER_RESET){
             s->timed[s->timed_count++]=i;s->next[i]=nodes[i].first;
-            if(nodes[i].kind==CLOCK)s->storage[i].aux=nodes[i].first_rem;
+            if(nodes[i].kind==CLOCK){
+                s->storage[i].aux=nodes[i].first_rem;s->storage[i].held_a=nodes[i].first;
+                s->next[i]=jittered(&s->nodes[i],&s->storage[i],nodes[i].first);
+            }
+        }
+        if(nodes[i].kind==WAVEFORM){
+            const uint64_t *p=nodes[i].table;
+            size_t first=p[0]==0?1:0;
+            s->timed[s->timed_count++]=i;s->storage[i].aux=first;
+            if(first<nodes[i].param)s->next[i]=p[2*first];
         }
         if(nodes[i].clk>=0)s->clocked[s->clocked_count++]=i;
         if(sampled_model(nodes[i].kind))s->models[s->model_count++]=i;
@@ -179,14 +205,25 @@ int jem_step(Sim *s,uint64_t limit) {
     for(size_t k=0;k<s->timed_count;k++){
         size_t i=s->timed[k];s->rise[i]=0;
         if(s->next[i]!=t)continue;
-        Node *n=&s->nodes[i];update(s,i,s->v[i]^1);
+        Node *n=&s->nodes[i];
+        if(n->kind==WAVEFORM){
+            uint64_t k=++s->storage[i].aux;
+            s->next[i]=k<n->param?n->table[2*k]:UINT64_MAX;
+            continue;
+        }
+        update(s,i,s->v[i]^1);
         if(n->kind==POWER_RESET){s->next[i]=UINT64_MAX;continue;}
         s->rise[i]=(unsigned char)s->v[i];
         uint64_t d=n->half,rem=n->half_rem,*carry=&s->storage[i].aux;
         /* Maintain the exact fractional remainder without overflowing addition. */
         if(rem && *carry>=n->half_den-rem){*carry-=n->half_den-rem;d++;}
         else *carry+=rem;
-        s->next[i]=UINT64_MAX-t<=d?UINT64_MAX:t+d;
+        if(!n->param)s->next[i]=UINT64_MAX-t<=d?UINT64_MAX:t+d;
+        else {
+            uint64_t ideal=s->storage[i].held_a;
+            if(UINT64_MAX-ideal<=d)s->next[i]=UINT64_MAX;
+            else {s->storage[i].held_a=ideal+d;s->next[i]=jittered(n,&s->storage[i],ideal+d);}
+        }
     }
     settle(s);
     for(size_t k=0;k<s->clocked_count;k++){
@@ -194,7 +231,7 @@ int jem_step(Sim *s,uint64_t limit) {
         if(s->rise[n->clk]){
             s->staged[i]=checked(s,i,compute(s,i)&n->mask);
             /* These have observable storage beyond the primary output. */
-            if(n->kind==FIFO||n->kind==STATE_SPACE)mark(s,i);
+            if(n->kind==FIFO||n->kind==STATE_SPACE||n->kind==SAMPLED_ADC||n->kind==TCP_EDGE)mark(s,i);
         }
     }
     for(size_t k=0;k<s->clocked_count;k++){

@@ -6,6 +6,8 @@ from .ip import configure, resources as use_resources, ONE_BIT
 from .wiring import wire_graph
 from .targets import validate as validate_target
 from .clocks import configure_clock
+from .rf import configure as configure_rf, extra_outputs, BUFFERED
+from .tcp import configure as configure_tcp
 
 def elaborate(self,policy=None):
     d=self.data
@@ -21,7 +23,7 @@ def elaborate(self,policy=None):
         id=n["id"]; k=n["kind"]; p=n.setdefault("params",{})
         if not INDEX.fullmatch(id) or id in ids or k not in CATALOG: raise ValidationError(f"Invalid or duplicate node {id}")
         ids[id]=i
-        w=width(p.get("width",32 if k=="mmio_register" else 8),id)
+        w=width(p.get("width",32 if k=="mmio_register" else 12 if k in ("sampled_adc","sampled_dac") else 8),id)
         n["width"]=1 if k=="clock" or k in ONE_BIT else 64 if k in REAL else w
         if k in ("verilog","verilog_seq"):n["width"]=n["hdl"]["width"]
         n["type"]="real" if k in REAL else "clock" if k=="clock" else "uint"
@@ -31,7 +33,10 @@ def elaborate(self,policy=None):
             n["port_specs"]={name:("clock" if name==h["clock"] else "uint",w) for name,w in h["inputs"].items()}
             n["lowered"]="_expression";n["hdl_cost"]=h["cost"]
         else:n["clock_port"]="clk" if "clk" in n["ports"] else None
-        n["initial"]=_number(p.get("initial",p.get("value",0)),id) if k in REAL else _uint(p.get("initial",p.get("value",0)),n["width"],id)
+        if k=="tcp_component":
+            from .tcp import interface
+            _,out=interface(p);n["type"],n["width"]=out["out"]
+        n["initial"]=_number(p.get("initial",p.get("value",0)),id) if n["type"]=="real" else _uint(p.get("initial",p.get("value",0)),n["width"],id)
         if k in ("constant","input_pin"): n["initial"]=_uint(p.get("value",0),w,id)
         if k=="real_constant": n["initial"]=_number(p.get("value",0),id)
         if k=="clock":
@@ -51,12 +56,28 @@ def elaborate(self,policy=None):
             n["source"]=safe_source(self.path.parent,p.get("source"))
             if k in PLUGINS: n["param"]=_number(p.get("param",0),id) if k in REAL else _uint(p.get("param",0),64,id)
         configure(n)
+        configure_rf(n,self.root)
+        configure_tcp(n)
+        if k=="tcp_component":
+            memory_words+=n["param"]
+            if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
+        if k in BUFFERED:
+            memory_words+=n["param"]
+            if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
         if k in ("rom","fir"):
             memory_words+=n["param"]
             if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
         if CATALOG[k][2]=="fpga" and n.get("device") not in devices:
             raise ValidationError(f"{id}: choose existing FPGA device")
     for i,n in enumerate(list(nodes)):
+        if n["kind"]=="tcp_component":
+            for index,(port,(typ,w)) in enumerate(n["output_specs"].items()):
+                if index==0:continue
+                key=n["id"]+"."+port;ids[key]=len(nodes)
+                nodes.append(dict(id=key,kind="_tcp_view",lowered="_tcp_view",type=typ,width=w,params={},ports=["a"],inputs={"a":i},initial=0.0 if typ=="real" else 0,param=index,synthetic=True))
+        for port,(typ,w) in extra_outputs(n["kind"],n["params"]).items():
+            key=n["id"]+"."+port;ids[key]=len(nodes)
+            nodes.append(dict(id=key,kind="_rf_view",lowered="_rf_view",type=typ,width=w,params={},ports=["a"],inputs={"a":i},initial=0.0 if typ=="real" else 0,param=0,synthetic=True))
         if n["kind"]=="state_space":
             for index in range(n["param"]):
                 key=f"{n['id']}.x{index}";ids[key]=len(nodes)
@@ -70,9 +91,17 @@ def elaborate(self,policy=None):
                           "params":{},"ports":["a"],"inputs":{"a":i},"initial":0,"param":flag,"device":n["device"]})
     wire_graph(nodes,ids,wires,aliases)
     for n in nodes:
-        required={"clk"} if n["kind"]=="processor_mmio" else set(n["ports"])
+        if n["kind"]=="real_delay" and "delay" in n["params"] and "clk" in n["inputs"]:
+            c=nodes[n["inputs"]["clk"]];period=c["period_exact_ps"]
+            from fractions import Fraction
+            ratio=Fraction(ticks(n["params"]["delay"])*period["denominator"],period["numerator"])
+            if ratio.denominator!=1 or ratio>100000 or c["param"]:raise ValidationError(f"{n['id']}: delay must be an integer number of unjittered clock periods, up to 100000")
+            n["param"]=int(ratio);memory_words+=n["param"]
+            if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
+    for n in nodes:
+        required={"clk"} if n["kind"] in ("processor_mmio","tcp_processor") else set(n["ports"])
         if not required<=set(n["inputs"]): raise ValidationError(f"{n['id']}: missing ports {required-set(n['inputs'])}")
-    comb={i for i,n in enumerate(nodes) if (n["ports"] or n["lowered"]=="_expression") and not n.get("clock_port")}
+    comb={i for i,n in enumerate(nodes) if (n["ports"] or n["lowered"]=="_expression") and not n.get("clock_port")} | {i for i,n in enumerate(nodes) if n["kind"] in ("generator","waveform")}
     order=[]; visiting=set(); done=set()
     def visit(i):
         if i in visiting: raise ValidationError(f"Combinational cycle at {nodes[i]['id']}")
@@ -89,7 +118,7 @@ def elaborate(self,policy=None):
         domains[i]=set().union(*(domains[j] for j in nodes[i]["inputs"].values()))
     clocks_report={n["id"]:{"period_ps":n["period_exact_ps"],"first_edge_ps":n["first"],
                                "first_edge_fraction":{"numerator":n["first_rem"],"denominator":n["half_den"]},
-                               "quantization":"floor, <1ps", "duty_cycle_nominal":0.5}
+                               "quantization":"floor, <1ps before jitter", "jitter_ps":n["param"], "duty_cycle_nominal":0.5}
                    for n in nodes if n["kind"]=="clock"}
     solvers={}
     methods={"integrator":("euler",1),"linear_state":("exact_held_linear",None),
@@ -100,7 +129,7 @@ def elaborate(self,policy=None):
         max_step=ticks(n["params"]["max_step"]) if "max_step" in n["params"] else None
         period=c["period_exact_ps"]
         ceil_period=(period["numerator"]+period["denominator"]-1)//period["denominator"]
-        if max_step is not None and max(c["first"],ceil_period)>max_step:
+        if max_step is not None and max(c["first"]+c["param"],ceil_period+2*c["param"])>max_step:
             raise ValidationError(f"{n['id']}: sample interval exceeds max_step; choose a faster clock")
         method,order_expected=methods[n["kind"]]
         solvers[n["id"]]={"method":method,"expected_order":order_expected,"precision":"binary64",
@@ -137,4 +166,13 @@ def elaborate(self,policy=None):
                 msg=f"{id}: {k} estimate {v} exceeds {limit}"
                 if policy=="strict": raise ValidationError(msg)
                 warnings.append(msg)
-    return nodes,order,{"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"clocks":clocks_report,"solvers":solvers,"model":"synthetic estimates, not synthesis"}
+    from .rf import RF
+    signal_models={}
+    for n in nodes:
+        if n["kind"] not in RF and n["kind"] not in ("tcp_component","tcp_processor"):continue
+        info={"kind":n["kind"],"type":n["type"],"clock":nodes[n["inputs"]["clk"]]["id"] if "clk" in n["inputs"] else None}
+        if n["kind"] in ("sampled_adc","sampled_dac","real_delay"):info["latency_cycles"]=n["param"]
+        if n["kind"]=="generator":info.update(frequency_cycles_per_ps={"numerator":n["period"],"denominator":n["first"]},evaluation="at event and observation times")
+        if n["kind"].startswith("tcp_"):info.update(mode="synchronous",host=n["params"].get("host","127.0.0.1"),port=n["params"].get("port",8766))
+        signal_models[n["id"]]=info
+    return nodes,order,{"signal_models":signal_models,"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"clocks":clocks_report,"solvers":solvers,"model":"synthetic estimates, not synthesis"}

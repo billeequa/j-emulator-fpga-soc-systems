@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "rf_lab",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "unconstrained",
+      "resources": {
+        "logic": null,
+        "registers": null,
+        "dsp": null,
+        "ram_bits": null
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "rf",
+      "kind": "generator",
+      "device": null,
+      "params": {
+        "frequency": "1GHz",
+        "amplitude": 0.8
+      },
+      "x": 80,
+      "y": 70
+    },
+    {
+      "id": "sample",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "250ps"
+      },
+      "x": 290,
+      "y": 70
+    },
+    {
+      "id": "adc",
+      "kind": "sampled_adc",
+      "device": null,
+      "params": {
+        "width": 12,
+        "latency_cycles": 2
+      },
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "dac",
+      "kind": "sampled_dac",
+      "device": null,
+      "params": {
+        "width": 12,
+        "latency_cycles": 1
+      },
+      "x": 710,
+      "y": 70
+    },
+    {
+      "id": "echo",
+      "kind": "real_delay",
+      "device": null,
+      "params": {
+        "delay": "1ns"
+      },
+      "x": 80,
+      "y": 230
+    },
+    {
+      "id": "filter",
+      "kind": "real_fir",
+      "device": null,
+      "params": {
+        "coefficients": [
+          0.25,
+          0.5,
+          0.25
+        ]
+      },
+      "x": 290,
+      "y": 230
+    }
+  ],
+  "connections": [
+    {
+      "from": "rf.out",
+      "to": "adc.a"
+    },
+    {
+      "from": "sample.out",
+      "to": "adc.clk"
+    },
+    {
+      "from": "adc.out",
+      "to": "dac.a"
+    },
+    {
+      "from": "sample.out",
+      "to": "dac.clk"
+    },
+    {
+      "from": "rf.out",
+      "to": "echo.a"
+    },
+    {
+      "from": "sample.out",
+      "to": "echo.clk"
+    },
+    {
+      "from": "dac.out",
+      "to": "filter.a"
+    },
+    {
+      "from": "sample.out",
+      "to": "filter.clk"
+    }
+  ],
+  "buses": {}
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "RF spectrum",
+  "mode": "spectrum",
+  "duration": "15.75ns",
+  "sample_period": "250ps",
+  "bindings": {
+    "rf": "rf"
+  },
+  "expression": "rf"
+}

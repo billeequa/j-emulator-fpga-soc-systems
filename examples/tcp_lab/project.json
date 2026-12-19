@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "tcp_lab",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "unconstrained",
+      "resources": {
+        "logic": null,
+        "registers": null,
+        "dsp": null,
+        "ram_bits": null
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "sample",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "1us"
+      },
+      "x": 80,
+      "y": 70
+    },
+    {
+      "id": "drive",
+      "kind": "real_constant",
+      "device": null,
+      "params": {
+        "value": 2
+      },
+      "x": 290,
+      "y": 70
+    },
+    {
+      "id": "plant",
+      "kind": "tcp_component",
+      "device": null,
+      "params": {
+        "port": 8766,
+        "inputs": {
+          "drive": "real"
+        },
+        "outputs": {
+          "out": "real",
+          "samples": {
+            "type": "uint",
+            "width": 32
+          }
+        }
+      },
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "config",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 32
+      },
+      "x": 710,
+      "y": 70
+    },
+    {
+      "id": "cpu",
+      "kind": "tcp_processor",
+      "device": null,
+      "params": {
+        "port": 8768,
+        "bus": "io",
+        "width": 32
+      },
+      "x": 80,
+      "y": 230
+    }
+  ],
+  "connections": [
+    {
+      "from": "drive.out",
+      "to": "plant.drive"
+    },
+    {
+      "from": "sample.out",
+      "to": "plant.clk"
+    },
+    {
+      "from": "sample.out",
+      "to": "cpu.clk"
+    }
+  ],
+  "buses": {
+    "io": {
+      "latency": "100ns",
+      "registers": [
+        {
+          "address": 4096,
+          "node": "config",
+          "access": "rw"
+        }
+      ]
+    }
+  }
+}

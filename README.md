@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.5.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.6.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -55,6 +55,8 @@ python3 -m jem check working-copy
 | `examples/mmio` | Timed C register writes and readback |
 | `examples/storage` | Reusable FIFO subsystem and synchronous RAM |
 | `examples/extended` | Named HDL ports, bus taps, FIR, boot reset, custom target, state space |
+| `examples/rf_lab` | GHz signal source, clocked ADC/DAC, delay and mathematical instruments |
+| `examples/tcp_lab` | Independent Python environment and processor over TCP, with modeled MMIO |
 
 ```sh
 python3 -m jem run examples/mmio --duration 150ns --trust --transactions
@@ -82,6 +84,47 @@ python3 -m jem benchmark --cycles 50000 --repeats 3
 The default engine automatically batches eligible events in C; `--engine reference` uses host-coordinated, full-settle execution for comparison. No modeled clock cycles are skipped. Python and timed processor transaction callbacks use the reference path. Every run reports its selected engine, event/sample counts, limits, wall time and virtual time. Clocks support fractional periods and rational frequencies without cumulative rounding drift.
 
 Numerical tests compare against independent analytic solutions and check convergence under step refinement. The `verify` command compares exact digital values and real values against supplied time-indexed reference data and tolerances. Failed comparisons return exit status 1; invalid requests and runtime errors return 2. See [API notes](docs/API.md#numerical-verification) for reference format and solver limitations.
+
+## RF, mathematical instruments and Python connectivity
+
+```sh
+python3 -m jem plot examples/rf_lab examples/rf_lab/layouts/rf_scope.json
+python3 -m jem plot examples/rf_lab examples/rf_lab/layouts/spectrum.json
+python3 -m jem experiment examples/rf_lab examples/rf_lab/experiments/amplitude.json
+python3 -m jem serve examples/rf_lab
+```
+
+Select **Mathematical instruments** in the signal explorer to load/save a plot, bind signals, acquire data, or analyze the previous capture. Plot definitions live in `layouts/`. CLI plots return numeric series and measurements; use `--save-trace FILE` to save samples and `--trace-file FILE` to analyze them again without rerunning the simulation.
+
+The external library includes analytic RF waveforms, CSV/table stimuli, clocked modulation and noise, sampled converters with latency, real delays and filters, and paired-real IQ arithmetic. The function generator supports frequencies up to 500 GHz without carrier-cycle stepping; valid sampling and model bandwidth remain the user's responsibility.
+
+### External Python models
+
+Run these in two separate terminals (from the repository root):
+
+```sh
+python3 -m examples.tcp_lab.src.environment.model
+python3 -m examples.tcp_lab.src.processor.software
+```
+
+Then in another terminal:
+
+```sh
+python3 -m jem run examples/tcp_lab --duration 10us --trust --transactions
+```
+
+The two peer processes are ordinary Python programs, not extensions bundled into the emulator. Any language can implement the documented JSON-lines protocol.
+
+For a persistent simulation controlled externally, start `python3 -m jem serve-tcp examples/rf_lab` and connect:
+
+```python
+from jem.tcp import ControlClient
+with ControlClient(port=8767) as sim:
+    result = sim.request("run", duration="1ns", probes=["rf"], sample_period="100ps")
+    print(result["trace"])
+```
+
+TCP is synchronous, loopback by default, and explicitly trusted for outgoing models. Do not expose the plain-text protocol to untrusted networks. See [RF and TCP API](docs/RF_TCP.md) for timing and protocol details.
 
 ## Engineering principles
 

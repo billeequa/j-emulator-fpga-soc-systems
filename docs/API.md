@@ -1,4 +1,4 @@
-# Practical API notes (v0.5)
+# Practical API notes (v0.6)
 
 ## Graph and HDL
 
@@ -200,3 +200,7 @@ with Project.load("examples/storage").build() as s:
 ```
 
 Capture uses bounded event-sample buffers and a threshold crossing (rising, falling, either). It returns a null trigger time if no crossing occurs. Uniform sampling advances through intervening events. FFT count must be a power of two; output is a one-sided rectangular-window amplitude spectrum, not a power spectral density. CLI commands `capture` and `spectrum` and equivalent local browser service endpoints are available. Event limits bound long simulations.
+
+## RF, external processes and programmable instruments
+
+See [RF and TCP API](RF_TCP.md) for v0.6 source, sampled converter, IQ, virtual instrument, experiment and synchronous TCP interfaces.

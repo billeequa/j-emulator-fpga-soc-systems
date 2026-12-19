@@ -69,9 +69,20 @@ CATALOG = {
     "nco": (40, ["a","clk"], "fpga"),
     "signed_less_than": (54, ["a","b"], "fpga"),
     "state_space": (55, ["a","clk"], "environment"),
+    "generator": (57, [], "environment"), "waveform": (58, [], "environment"),
+    "modulator": (59, ["a","b","c","clk"], "environment"), "noise": (60, ["clk"], "environment"),
+    "real_delay": (61, ["a","clk"], "environment"), "real_fir": (62, ["a","clk"], "environment"),
+    "sampled_adc": (63, ["a","clk"], "environment"), "sampled_dac": (64, ["a","clk"], "environment"),
+    "real_clip": (65, ["a"], "environment"), "real_sin": (66, ["a"], "environment"),
+    "real_cos": (67, ["a"], "environment"), "real_hypot": (68, ["a","b"], "environment"),
+    "real_atan2": (69, ["a","b"], "environment"), "iq_multiply": (70, ["a","b","c","d"], "environment"),
+    "iq_rotate": (71, ["a","b","c"], "environment"), "iq_conjugate": (72, ["a","b"], "environment"),
+    "iq_polar": (73, ["a","b"], "environment"), "iq_cartesian": (74, ["a","b"], "environment"),
+    "real_expression": (18, ["a","b"], "environment"), "real_iir": (78, ["a","clk"], "environment"),
+    "tcp_component": (76, ["clk"], "environment"), "tcp_processor": (21, ["a","b","irq","reset","clk"], "processor"),
     "subsystem": (-1, [], "fpga"),
 }
-KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32,"_expression":52,"_pack":52,"_state_view":56}
+KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32,"_expression":52,"_pack":52,"_state_view":56,"_rf_view":75,"_tcp_view":77}
 PROFILES = {
     "unconstrained": {"logic": None, "registers": None, "dsp": None, "ram_bits": None},
     "small": {"logic": 25000, "registers": 25000, "dsp": 64, "ram_bits": 524288},
@@ -79,12 +90,16 @@ PROFILES = {
     "large": {"logic": 500000, "registers": 500000, "dsp": 1024, "ram_bits": 16777216},
 }
 REAL = {"real_constant","real_add","gain","integrator","dac","python_real","c_real","python_state","c_state","real_multiply","real_subtract","linear_state","python_ode","c_ode","state_space"}
+REAL |= {"generator","waveform","modulator","noise","real_delay","real_fir","sampled_dac","real_clip","real_sin","real_cos","real_hypot","real_atan2","iq_multiply","iq_rotate","iq_conjugate","iq_polar","iq_cartesian","real_expression","real_iir"}
 PLUGINS = {"python","c","processor","python_real","c_real","python_state","c_state","processor_mmio","python_ode","c_ode"}
 INDEX = re.compile(r"^[A-Za-z_][A-Za-z_0-9-]*$")
 MAX_TIME = 2**64-2
 
 def catalog_info():
-    return {k:{"ports":v[1],"workspace":v[2],"outputs":["out","level","empty","full"] if k=="fifo" else [] if k=="subsystem" else ["out"]} for k,v in CATALOG.items()}
+    from .rf import extra_outputs
+    result={k:{"ports":v[1],"workspace":v[2],"outputs":["out","level","empty","full"] if k=="fifo" else [] if k=="subsystem" else ["out",*extra_outputs(k,{})]} for k,v in CATALOG.items()}
+    result["tcp_component"].update(ports=["a","clk"],dynamic_ports=True)
+    return result
 
 def subsystem_catalog(root):
     """Read component interface declarations for the browser palette."""
@@ -222,8 +237,8 @@ class Project:
         return path
     def import_source(self,kind,id,file,**params):
         """Copy a standalone source file into its language workspace."""
-        if kind not in PLUGINS and kind not in ("verilog","verilog_seq","subsystem"): raise ValidationError("This block does not accept source")
-        ext=".json" if kind=="subsystem" else ".v" if kind in ("verilog","verilog_seq") else ".py" if kind.startswith("python") else ".c"
+        if kind not in PLUGINS and kind not in ("verilog","verilog_seq","subsystem","waveform"): raise ValidationError("This block does not accept source")
+        ext=".csv" if kind=="waveform" else ".json" if kind=="subsystem" else ".v" if kind in ("verilog","verilog_seq") else ".py" if kind.startswith("python") else ".c"
         source=Path(file).resolve()
         if source.suffix.lower()!=ext or not source.is_file(): raise ValidationError(f"Expected an existing {ext} source")
         if not INDEX.fullmatch(id) or any(n["id"]==id for n in self.data["nodes"]):

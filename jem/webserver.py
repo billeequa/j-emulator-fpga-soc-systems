@@ -24,12 +24,39 @@ class Workspace:
         self.path=manifest_path(path)
         self.sim=None
         self.revision=None
+        self.trace=[]
     def close(self):
         if self.sim: self.sim.close()
         self.sim=None
         self.revision=None
+        self.trace=[]
     def dispatch(self,action,body):
         p=Project.load(self.path)
+        if action in ("plot_list","plot_read","plot_save"):
+            from .project import INDEX
+            root=p.root/"layouts"
+            if not root.resolve().is_relative_to(p.root):raise ValidationError("Plot layouts must remain in project folder")
+            if action=="plot_list":return sorted(x.stem for x in root.glob("*.json") if not x.is_symlink())
+            name=body.get("name","")
+            if not isinstance(name,str) or not INDEX.fullmatch(name):raise ValidationError("Invalid plot name")
+            path=root/(name+".json")
+            if path.is_symlink():raise ValidationError("Plot symlinks not supported")
+            if action=="plot_read":return json.loads(path.read_text())
+            from .analysis import bindings
+            config=body["definition"];bindings(config)
+            root.mkdir(exist_ok=True)
+            raw=json.dumps(config,indent=2,allow_nan=False)+"\n"
+            if len(raw)>100000:raise ValidationError("Plot definition too large")
+            fd,tmp=tempfile.mkstemp(dir=root,prefix=".plot-")
+            try:
+                with os.fdopen(fd,"w") as f:f.write(raw)
+                os.replace(tmp,path)
+            finally:
+                if os.path.exists(tmp):os.unlink(tmp)
+            return {"name":name}
+        if action=="plot_analyze":
+            from .analysis import evaluate
+            return evaluate(body["definition"],self.trace)
         if action=="describe":return interfaces(body.get("nodes",[]),p.root)
         if action=="group":
             if body.get("revision")!=p.data.get("revision"):raise ValidationError("Project changed on disk; reload")
@@ -65,7 +92,7 @@ class Workspace:
             node=next((n for n in p.data["nodes"] if n["id"]==body.get("node")),None)
             if node is None:raise ValidationError("Unknown node")
             path=safe_source(p.root,node["params"].get("source"))
-            if path.suffix.lower() not in (".c",".v",".py",".h",".json"):raise ValidationError("Unsupported source extension")
+            if path.suffix.lower() not in (".c",".v",".py",".h",".json",".csv"):raise ValidationError("Unsupported source extension")
             original=path.read_bytes()
             if len(original)>1_000_000:raise ValidationError("Source exceeds editor size limit")
             digest=hashlib.sha256(original).hexdigest()
@@ -84,14 +111,19 @@ class Workspace:
         if action=="check": return p.check()
         if action=="reset":
             self.close(); return {"time_ps":0,"values":{}}
-        if action in ("run","step","set","registers","transact","capture","spectrum"):
+        if action in ("run","step","set","registers","transact","capture","spectrum","plot_run"):
             rev=p.data["revision"]
             if not self.sim or self.revision!=rev:
                 self.close(); self.sim=p.build(trust=body.get("trust") is True); self.revision=rev
             assert self.sim
+            if action=="plot_run":
+                from .analysis import acquire
+                self.trace,result=acquire(self.sim,body["definition"],body.get("duration"),body.get("sample_period"),min(body.get("max_events",20000),1000000))
+                return {"plot":result,"final":self.sim.state(),"execution":self.sim.last_run}
             if action=="capture":
                 from .instrument import capture
                 result=capture(self.sim,body.get("duration","1us"),body.get("probes",[]),body["trigger"],body.get("threshold",0.5),body.get("edge","rising"),body.get("pre",128),body.get("post",128),20000)
+                self.trace=result["trace"]
                 return {**result,"final":self.sim.state()}
             if action=="spectrum":
                 from .instrument import sample,spectrum
@@ -105,6 +137,7 @@ class Workspace:
             if action=="set":
                 self.sim.set(body["id"],body["value"]); return {"final":self.sim.state()}
             trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False))
+            self.trace=trace
             return {"trace":trace,"final":self.sim.state(),"execution":self.sim.last_run}
         raise ValidationError("Unknown action")
 def serve(path,port=8765):

@@ -25,7 +25,7 @@ def readval(s):
     except json.JSONDecodeError: return s
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.5")
+    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.6")
     sub=parser.add_subparsers(dest="command",required=True)
     p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",default="unconstrained"); p.add_argument("--demo",action="store_true")
     p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
@@ -55,6 +55,9 @@ def main(argv=None):
     p=sub.add_parser("benchmark");p.add_argument("--cycles",type=int,default=50000);p.add_argument("--repeats",type=int,default=3)
     p=sub.add_parser("capture"); p.add_argument("path"); p.add_argument("trigger"); p.add_argument("--duration",default="1us"); p.add_argument("--probe",action="append",default=[]); p.add_argument("--threshold",type=float,default=0.5); p.add_argument("--edge",choices=["rising","falling","either"],default="rising"); p.add_argument("--pre",type=int,default=128); p.add_argument("--post",type=int,default=128); p.add_argument("--trust",action="store_true"); p.add_argument("--csv")
     p=sub.add_parser("spectrum"); p.add_argument("path"); p.add_argument("signal"); p.add_argument("--period",default="10ns"); p.add_argument("--count",type=int,default=1024); p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("experiment");p.add_argument("path");p.add_argument("definition");p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("serve-tcp");p.add_argument("path");p.add_argument("--port",type=int,default=8767);p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("plot");p.add_argument("path");p.add_argument("definition");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
     sub.add_parser("catalog")
     a=parser.parse_args(argv)
@@ -70,6 +73,11 @@ def main(argv=None):
             if manifest_path(a.path).exists(): raise ValidationError("Project already exists")
             p=demo(a.path,a.profile) if a.demo else Project.new(a.path,a.profile)
             p.save(); result=p.data
+        elif a.command=="serve-tcp":
+            from .tcp import serve_control
+            try:serve_control(Project.load(a.path),a.port,trust=a.trust)
+            except KeyboardInterrupt:pass
+            return 0
         elif a.command=="serve":
             from .webserver import serve
             serve(a.path,a.port); return 0
@@ -113,6 +121,22 @@ def main(argv=None):
             elif a.command=="spectrum":
                 with p.build(trust=a.trust) as s:
                     result={"signal":a.signal,"period_ps":ticks(a.period),"bins":spectrum(sample(s,a.signal,a.period,a.count),a.period)}
+            elif a.command=="experiment":
+                from .experiment import experiment
+                result=experiment(p,json.loads(Path(a.definition).read_text()),trust=a.trust);exit_code=0 if result["passed"] else 1
+            elif a.command=="plot":
+                from .analysis import acquire,evaluate
+                config=json.loads(Path(a.definition).read_text())
+                if a.trace_file:
+                    trace=json.loads(Path(a.trace_file).read_text())
+                    result=evaluate(config,trace)
+                else:
+                    with p.build(trust=a.trust) as s:
+                        trace,result=acquire(s,config,a.duration,a.sample_period,a.max_events)
+                        result["execution"]=s.last_run
+                if a.save_trace:
+                    Path(a.save_trace).write_text(json.dumps(trace,allow_nan=False)+"\n")
+                    result["trace_path"]=str(Path(a.save_trace).resolve())
             elif a.command=="verify":
                 result=verify(p,json.loads(Path(a.reference).read_text()),trust=a.trust,engine=a.engine,max_events=a.max_events)
                 exit_code=0 if result["passed"] else 1

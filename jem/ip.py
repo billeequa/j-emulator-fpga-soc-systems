@@ -74,13 +74,24 @@ def describe(node,root):
         h=parse_verilog(safe_source(root,p.get("source")),k=="verilog_seq")
         return {"ports":list(h["inputs"]),"outputs":[h["output"]],
                 "inputs":h["inputs"],"widths":{h["output"]:h["width"]},"clock":h["clock"]}
-    w=1 if k in ONE_BIT or k=="clock" else 64 if k in REAL else width(p.get("width",32 if k=="mmio_register" else 8))
+    w=1 if k in ONE_BIT or k=="clock" else 64 if k in REAL else width(p.get("width",32 if k=="mmio_register" else 12 if k in ("sampled_adc","sampled_dac") else 8))
     n=dict(id=node["id"],kind=k,width=w,params=p)
     if k in ("ram","fifo"):n["param"]=p.get("depth",16)
     configure(n)
-    ports=CATALOG[k][1]
-    widths={"out":w}
+    from .rf import configure as configure_rf, extra_outputs
+    configure_rf(n,root)
+    from .tcp import configure as configure_tcp
+    configure_tcp(n)
+    ports=n.get("ports",CATALOG[k][1])
+    w=n["width"]
+    widths={"out":w,**{key:bits for key,(_,bits) in extra_outputs(k,p).items()}}
+    if k=="tcp_component":widths={name:w for name,(_,w) in n["output_specs"].items()}
     if k=="fifo":widths.update(level=n["param"].bit_length(),empty=1,full=1)
     if k=="state_space":widths.update({f"x{i}":64 for i in range(n["param"])})
+    types={port:("clock" if k=="clock" else "real" if k in REAL else "uint") for port in widths}
+    types.update({port:spec[0] for port,spec in extra_outputs(k,p).items()})
+    types.update({port:spec[0] for port,spec in n.get("output_specs",{}).items()})
     return {"ports":ports,"outputs":list(widths),"inputs":{port:input_spec(n,port)[1] for port in ports},
-            "widths":widths,"clock":"clk" if "clk" in ports else None,"real":k in REAL}
+            "input_types":{port:input_spec(n,port)[0] for port in ports},
+            "widths":widths,"clock":"clk" if "clk" in ports else None,"real":n.get("type")=="real" or k in REAL,
+            "output_types":types}

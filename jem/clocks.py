@@ -1,7 +1,8 @@
 """Exact rational picosecond clock configuration and floor-quantized edges."""
 from fractions import Fraction
 import re
-from .project import ValidationError, MAX_TIME, ticks
+import hashlib
+from .project import ValidationError, MAX_TIME, ticks, _uint
 
 TIME={"ps":1,"ns":1000,"us":10**6,"ms":10**9,"s":10**12}
 FREQ={"hz":1,"khz":1000,"mhz":10**6,"ghz":10**9}
@@ -34,6 +35,9 @@ def configure_clock(params,id):
     else:
         first=int(period);first_rem=(2*rem)%half.denominator
     if first<1:raise ValidationError(f"{id}: first edge must be positive")
-    return {"period":int(period),"first":first,"half":whole,"half_rem":rem,
+    jitter=ticks(params.get("jitter",0))
+    if 2*jitter>=whole or jitter>=first:raise ValidationError(f"{id}: clock jitter must be less than half the minimum edge interval")
+    seed=_uint(params.get("seed",int.from_bytes(hashlib.sha256(id.encode()).digest()[:8],"big")),64,id)
+    return {"param":jitter,"table":[seed],"period":int(period),"first":first,"half":whole,"half_rem":rem,
             "half_den":half.denominator,"first_rem":first_rem,
             "period_exact_ps":{"numerator":period.numerator,"denominator":period.denominator}}

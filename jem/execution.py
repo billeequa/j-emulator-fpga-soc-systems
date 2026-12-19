@@ -41,7 +41,7 @@ class Probes:
 def select_engine(sim,requested):
     if requested not in ("auto","native","reference"):raise ValidationError("Select auto, native or reference engine")
     reasons=[]
-    if not sim._native_safe:reasons.append("Python model or processor transaction callbacks")
+    if not sim._native_safe:reasons.append("Python model, TCP peer or processor transaction callbacks")
     if sim.bus.next_time()!=MAX_TIME+1:reasons.append("pending host bus events")
     if requested=="native" and reasons:raise ValidationError("Native batching unavailable: "+", ".join(reasons))
     return ("reference" if requested=="reference" or reasons else "native"),reasons

@@ -44,10 +44,10 @@ def sample(sim,signal,period,count,max_events=100000):
     trace=sim.run((count-1)*dt,[signal],max_events=max_events,sample_period=dt,max_samples=count)
     return [row[signal] for row in trace]
 
-def spectrum(values,period):
-    """One-sided rectangular-window FFT amplitude spectrum (not PSD)."""
-    n=len(values);dt=ticks(period)*1e-12
-    if not dt or n<2 or n>65536 or n&(n-1):raise ValidationError("FFT requires a power-of-two count 2..65536")
+def fft(values):
+    """Unnormalized complex FFT, radix two."""
+    n=len(values)
+    if n<2 or n>65536 or n&(n-1):raise ValidationError("FFT requires a power-of-two count 2..65536")
     a=[complex(v) for v in values]
     j=0
     for i in range(1,n):
@@ -64,4 +64,11 @@ def spectrum(values,period):
                 u=a[k];v=w*a[k+half]
                 a[k]=u+v;a[k+half]=u-v;w*=w0
         size*=2
+    return a
+
+def spectrum(values,period):
+    """One-sided rectangular-window FFT amplitude spectrum (not PSD)."""
+    n=len(values);dt=ticks(period)*1e-12
+    if not dt:raise ValidationError("FFT sample interval must be positive")
+    a=fft(values)
     return [{"frequency_hz":i/(n*dt),"amplitude":abs(a[i])/n*(1 if i in (0,n//2) else 2)} for i in range(n//2+1)]

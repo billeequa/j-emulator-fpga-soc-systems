@@ -19,10 +19,11 @@ U=ct.c_uint64
 CB=ct.CFUNCTYPE(U,U,U,U,U,U)
 TASK_CB=ct.CFUNCTYPE(U,U,U,U,U,U,U,U)
 EXPR_CB=ct.CFUNCTYPE(U,ct.POINTER(U))
+EXT_CB=ct.CFUNCTYPE(None,ct.POINTER(U),U,ct.POINTER(U))
 REAL_CB=ct.CFUNCTYPE(ct.c_double,ct.c_double,ct.c_double,U,ct.c_double,ct.c_double)
 class Node(ct.Structure):
     _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),("c",ct.c_int),("d",ct.c_int),("input_width",ct.c_int),("frac_bits",ct.c_int),("is_real",ct.c_int),
-              ("mask",U),("init",U),("param",U),("period",U),("first",U),("half",U),("half_rem",U),("half_den",U),("first_rem",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB),("expr_fn",EXPR_CB),("table",ct.POINTER(U)),("coefficient",ct.c_double)]
+              ("mask",U),("init",U),("param",U),("period",U),("first",U),("half",U),("half_rem",U),("half_den",U),("first_rem",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB),("expr_fn",EXPR_CB),("table",ct.POINTER(U)),("coefficient",ct.c_double),("external",EXT_CB)]
 def bits(v): return struct.unpack("=Q",struct.pack("=d",v))[0]
 def real(v): return struct.unpack("=d",struct.pack("=Q",v))[0]
 
@@ -67,14 +68,14 @@ class Simulation:
         self.ids={n["id"]:i for i,n in enumerate(self.nodes)}
         self.aliases=self.report["aliases"]
         self.errors=[]; self.keep=[]; self.handle=None;self.last_run=None
-        self._native_safe=not any(n["kind"].startswith("python") or n["kind"]=="processor_mmio" for n in self.nodes)
+        self._native_safe=not any(n["kind"].startswith("python") or n["kind"] in ("processor_mmio","real_expression","tcp_component","tcp_processor") for n in self.nodes)
         self.bus=BusRuntime(validate_buses(project.data.get("buses",{}),self.nodes))
-        self.tasks={}; self._issued=[]; self._host_result=None
+        self.peers=[];self.tasks={}; self._issued=[]; self._host_result=None
         self.temp=tempfile.TemporaryDirectory(prefix="jem-")
         build=Path(self.temp.name)
-        if any(n["kind"] in PLUGINS for n in self.nodes) and not trust:
+        if any(n["kind"] in PLUGINS or n["kind"] in ("tcp_component","tcp_processor") for n in self.nodes) and not trust:
             self.temp.cleanup()
-            raise ValidationError("Project imports executable C/Python; use trust=True or --trust only for reviewed code")
+            raise ValidationError("Project imports executable C/Python or connects to TCP; use trust=True or --trust only for reviewed code and peers")
         try:
             self.lib=compile_lib(Path(__file__).with_name("kernel.c"),build,cache=True)
             for name,args,out in [
@@ -104,6 +105,16 @@ class Simulation:
                     expr_fn=EXPR_CB((f"expr_{i}",expr_lib));self.keep.append(expr_fn)
                 if "table" in n:
                     table=(U*len(n["table"]))(*n["table"]);self.keep.append(table)
+                external=EXT_CB()
+                if k=="tcp_component":
+                    external=self._tcp_component(n);self.keep.append(external)
+                if k=="tcp_processor":
+                    task_fn=self._task(n,build);self.keep.append(task_fn)
+                if k=="real_expression":
+                    def invoke(a,b,t,old,param,n=n):
+                        try:return n["expression"]({"a":a,"b":b,"t":t*1e-12,"old":old})
+                        except Exception as e:self.errors.append(f"{n['id']} at {t}ps: {e}");return float("nan")
+                    real_fn=REAL_CB(invoke);self.keep.append(real_fn)
                 if k in PLUGINS:
                     cb=self._task(n,build) if k=="processor_mmio" else self._callback(n,build)
                     self.keep.append(cb)
@@ -111,7 +122,7 @@ class Simulation:
                     elif n["type"]=="real": real_fn=cb
                     else: fn=cb
                 arr[i]=Node(KERNEL_IDS[lowered],p.get("a",-1),p.get("b",-1),p.get(n.get("clock_port"),-1),p.get("irq",p.get("c",-1)),p.get("reset",p.get("d",-1)),n.get("input_width",0),n.get("frac_bits",0),int(n["type"]=="real"),
-                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),n.get("half",0),n.get("half_rem",0),n.get("half_den",1),n.get("first_rem",0),fn,real_fn,task_fn,expr_fn,table,n.get("coefficient",0))
+                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),n.get("half",0),n.get("half_rem",0),n.get("half_den",1),n.get("first_rem",0),fn,real_fn,task_fn,expr_fn,table,n.get("coefficient",0),external)
             order=(ct.c_size_t*len(self.order))(*self.order)
             # Dependency lists include every input, not just the common a/b pins.
             downstream=[[] for _ in self.nodes]
@@ -126,25 +137,62 @@ class Simulation:
         except BaseException:
             self.close()
             raise
+    def _peer(self,n):
+        from .tcp import Peer
+        peer=Peer(n);self.peers.append(peer)
+        return peer
+    def _tcp_component(self,n):
+        from .tcp import typed
+        peer=self._peer(n)
+        def invoke(values,t,out):
+            try:
+                inputs={name:real(values[n["inputs"][name]]) if spec[0]=="real" else int(values[n["inputs"][name]])
+                        for name,spec in n["port_specs"].items() if name!="clk"}
+                response=peer.step(t,{"inputs":inputs})
+                outputs=response.get("outputs")
+                if not isinstance(outputs,dict) or set(outputs)!=set(n["output_specs"]):raise ValidationError("TCP output names must match declared ports")
+                result=[typed(outputs[name],spec,name) for name,spec in n["output_specs"].items()]
+                for i,((name,spec),v) in enumerate(zip(n["output_specs"].items(),result)):
+                    out[i]=bits(v) if spec[0]=="real" else v
+            except Exception as e:self.errors.append(f"{n['id']} at {t}ps: {e}")
+        return EXT_CB(invoke)
     def _task(self,n,build):
-        lib=compile_lib(n["source"],build)
-        self.keep.append(lib)
-        try: f=lib.jem_task
-        except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
-        f.argtypes=[ct.POINTER(TaskInput),ct.POINTER(TaskOutput)]; f.restype=None
+        peer=None
+        if n["kind"]=="tcp_processor":
+            peer=self._peer(n)
+            def dispatch(inp,out):
+                message={key:getattr(inp,key) for key,_ in TaskInput._fields_}
+                result=peer.step(inp.time_ps,{"task":message,"output":out.output})
+                op=result.get("operation","idle")
+                codes={v:k for k,v in OPS.items()}
+                if op not in codes:raise ValidationError("Unknown TCP task operation")
+                out.operation=codes[op]
+                for name,w in (("address",32),("value",32),("delay_ps",64),("state",64),("output",n["width"])):
+                    if name in result:setattr(out,name,_uint(result[name],w,name))
+        else:
+            lib=compile_lib(n["source"],build)
+            self.keep.append(lib)
+            try: f=lib.jem_task
+            except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
+            f.argtypes=[ct.POINTER(TaskInput),ct.POINTER(TaskOutput)]; f.restype=None
+            def dispatch(inp,out):f(ct.byref(inp),ct.byref(out))
         initial={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False,"irq_pending":False,"irq_level":False}
         task=dict(initial)
         self.tasks[n["id"]]=task
         def invoke(a,b,irq,reset,t,old,param):
             if reset:
-                self.bus.cancel(n["id"]);task.update(initial);return n["initial"]
+                self.bus.cancel(n["id"]);task.update(initial)
+                if peer and peer.sock is not None:
+                    try:peer.close()
+                    except Exception as e:self.errors.append(f"{n['id']}: {e}")
+                return n["initial"]
             if irq and not task["irq_level"]:task["irq_pending"]=True
             task["irq_level"]=bool(irq)
             if task["halted"] or task["pending"] or (t<task["wake"] and not task["irq_pending"]): return old
             try:
                 inp=TaskInput(2,task["status"],task["data"],int(task["first"]),t,task["state"],a,b,param,int(task["irq_pending"]),int(task["irq_level"]))
                 out=TaskOutput(0,0,0,0,0,task["state"],old)
-                f(ct.byref(inp),ct.byref(out))
+                dispatch(inp,out)
                 if out.reserved or out.operation not in OPS:
                     raise ValidationError("Invalid task request")
                 task["first"]=False;task["state"]=out.state
@@ -262,6 +310,8 @@ class Simulation:
         from .execution import step
         return step(self,clock,edges,max_events,engine)
     def close(self):
+        for peer in self.peers:peer.close()
+        self.peers.clear()
         if self.handle:
             self.lib.jem_free(self.handle); self.handle=None
         if hasattr(self,"temp"):

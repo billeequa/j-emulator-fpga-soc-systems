@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "RF and sampled path",
+  "duration": "15.75ns",
+  "sample_period": "250ps",
+  "bindings": {
+    "rf": "rf",
+    "dac": "dac",
+    "echo": "echo",
+    "filter": "filter"
+  },
+  "traces": [
+    {
+      "label": "Source",
+      "expression": "rf",
+      "unit": "V"
+    },
+    {
+      "label": "DAC",
+      "expression": "dac",
+      "style": "step",
+      "unit": "V"
+    },
+    {
+      "label": "Delayed source",
+      "expression": "echo",
+      "unit": "V"
+    }
+  ]
+}
