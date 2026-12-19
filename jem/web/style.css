@@ -362,6 +362,8 @@ dialog::backdrop{background:#08111bb0}
 #plotDefinition{width:100%;height:150px;font-family:monospace;resize:vertical}
 #mathPlot{width:100%;height:280px;display:block;background:var(--plot-bg);border:1px solid var(--border);border-radius:5px}
 #plotMetrics{max-height:160px;overflow:auto;font-size:11px;white-space:pre-wrap}
+#status.warning,.trace-notice{color:var(--amber)}
+.trace-notice{margin:8px 0;padding:8px 10px;line-height:1.4;background:var(--ro-bg);color:var(--ro-text);border-left:3px solid var(--amber);border-radius:4px}
 
 @media(max-width:1050px){.workspace{grid-template-columns:210px minmax(300px,1fr) 220px}.drawer{width:54%;min-width:240px}}
 @media(max-width:760px){body{height:auto;overflow:auto}.workspace{display:flex;flex-direction:column}.palette{max-height:240px}.stage{flex-direction:column}.canvasArea{height:420px;flex:none}.drawer{width:100%;max-width:none;height:320px;border-left:none;border-top:1px solid var(--border)}.signalLayout{flex-direction:column}.signalPanel{width:100%;height:130px}.trace{max-height:none}.inspector{max-height:none}header{height:auto;padding:10px}.toolbar{gap:4px}.toolbar button{padding:5px 7px}}

@@ -2,8 +2,23 @@
 from itertools import product
 import copy
 import math
-from .project import Project,ValidationError,ticks,_number
+from .project import Project,ValidationError,ticks,_number,_uint
 from .accuracy import tolerances,measure
+from .signals import split
+
+def _capture_comparison(sim, comparison):
+    """Resolve defaults and literal width for the current sweep case."""
+    name = comparison["actual"]
+    base, selection = split(name)
+    node = sim.nodes[sim._id(base)]
+    real = node["type"] == "real"
+    atol, rtol = tolerances(comparison) if real else tolerances(comparison, (0, 0))
+    result = {**comparison, "atol": atol, "rtol": rtol}
+    if "expected" in comparison:
+        value = comparison["expected"]
+        width = selection[0] - selection[1] + 1 if selection else node["width"]
+        result["expected"] = _number(value, name) if real else _uint(value, width, name)
+    return result
 
 def experiment(project,config,*,trust=False):
     if not isinstance(config,dict) or config.get("schema",1)!=1:raise ValidationError("Experiment schema must be 1")
@@ -41,7 +56,6 @@ def experiment(project,config,*,trust=False):
             if not isinstance(c,dict) or not isinstance(c.get("actual"),str) or ("reference" in c)==("expected" in c):
                 raise ValidationError("Comparison requires actual and exactly one reference signal or expected value")
             if "reference" in c and not isinstance(c["reference"],str):raise ValidationError("Reference must be a signal name")
-            if "expected" in c:_number(c["expected"],"expected")
             tolerances(c)
     result=[];budget=config.get("max_events",100000)
     if type(budget)!=int or not 1<=budget<=10**9:raise ValidationError("Invalid experiment event budget")
@@ -60,6 +74,7 @@ def experiment(project,config,*,trust=False):
             validate_acquisition(tone,duration,period)
         failures=[];observations=[];used=0
         with p.build(trust=trust) as s:
+            case_comparisons = [_capture_comparison(s, c) for c in comparisons]
             for t,kind,a in timeline:
                 if t>s.time_ps:
                     if used>=budget:raise ValidationError("Experiment event limit")
@@ -72,8 +87,6 @@ def experiment(project,config,*,trust=False):
                     if not math.isfinite(limit):raise ValidationError("Experiment tolerance overflow")
                     ok=abs(actual-expected)<=limit
                 else:
-                    from .project import _uint
-                    from .signals import split
                     _,selection=split(sig)
                     expected=_uint(expected,selection[0]-selection[1]+1 if selection else base["width"],sig);ok=actual==expected;limit=0
                 item={"time_ps":t,"signal":sig,"expected":expected,"observed":actual,"absolute_tolerance":limit,"absolute_error":abs(actual-expected) if math.isfinite(abs(actual-expected)) else None,"passed":ok}
@@ -90,10 +103,16 @@ def experiment(project,config,*,trust=False):
                     s.run(settle,trace=False,max_events=budget-used);used+=s.last_run["events"]
                 if used>=budget:raise ValidationError("Experiment event limit")
                 rows=s.run(duration,probes,sample_period=period,max_events=budget-used);used+=s.last_run["events"]
-                for c in comparisons:
-                    atol,rtol=tolerances(c);pairs=[];bad=0;first=None
+                for c in case_comparisons:
+                    atol,rtol=c["atol"],c["rtol"];pairs=[];bad=0;first=None
                     for row in rows:
                         actual=row[c["actual"]];ref=row[c["reference"]] if "reference" in c else c["expected"]
+                        # Mixed subtraction can round a 64-bit word to its real
+                        # neighbor and hide a one-bit error even at zero tolerance.
+                        if isinstance(actual, int) and isinstance(ref, float) and ref.is_integer():
+                            ref = int(ref)
+                        elif isinstance(ref, int) and isinstance(actual, float) and actual.is_integer():
+                            actual = int(actual)
                         error=abs(actual-ref);limit=atol+rtol*abs(ref)
                         if not math.isfinite(limit):raise ValidationError("Comparison tolerance overflow")
                         pairs.append((actual,ref))

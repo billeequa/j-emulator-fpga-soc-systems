@@ -202,24 +202,27 @@ def main(argv=None):
                     result=sim.stream(a.output,a.duration,a.probe,sample_period=a.sample_period,max_events=a.max_events,max_samples=a.max_samples,max_bytes=a.max_bytes,history_limit=a.history_limit,engine=a.engine,overwrite=a.overwrite)
             elif a.command=="measure":
                 from .measurement import acquire,evaluate
-                from .tracefile import is_trace,measure_file
+                from .tracefile import is_trace,measure_file,source_check
                 config=json.loads(Path(a.definition).read_text())
                 if a.trace_file:
+                    from .repro import trace_identity
+                    current=trace_identity(p)
                     if is_trace(a.trace_file):
                         if a.save_trace:raise ValidationError("Binary capture already saved; use trace-export for CSV")
-                        result=measure_file(a.trace_file,config,a.offset,a.count,a.allow_partial,a.start,a.end);trace=None
+                        result=measure_file(a.trace_file,config,a.offset,a.count,a.allow_partial,a.start,a.end,analysis_identity=current)
                     else:
                         trace=json.loads(Path(a.trace_file).read_text());trace=trace[a.offset:] if a.count is None else trace[a.offset:a.offset+a.count]
                         result=evaluate(config,trace)
+                        result["trace_source"]=source_check(None,current)
                 else:
                     with p.build(trust=a.trust) as sim:
+                        current=sim.identity
                         trace,result=acquire(sim,config,duration=a.duration,sample_period=a.sample_period,max_events=a.max_events)
                         result["execution"]=sim.last_run
                 if a.save_trace:
                     Path(a.save_trace).write_text(json.dumps(trace,allow_nan=False)+"\n");result["trace_path"]=str(Path(a.save_trace).resolve())
-                from .agent_graph import fingerprint
                 from .accuracy import digest_json
-                result["configuration"]={"project":fingerprint(p),"definition_sha256":digest_json(config),"trace_origin":"offline" if a.trace_file else "acquired"}
+                result["configuration"]={"project":current["project"],"definition_sha256":digest_json(config),"trace_origin":"offline" if a.trace_file else "acquired"}
                 exit_code=0 if result["passed"] else 1
             elif a.command in ("add","edit","import"):
                 params={}
@@ -277,20 +280,16 @@ def main(argv=None):
                 from .analysis import acquire,evaluate
                 config=json.loads(Path(a.definition).read_text())
                 if a.trace_file:
-                    from .tracefile import TraceReader,is_trace
+                    from .repro import trace_identity
+                    from .tracefile import is_trace,plot_file,source_check
+                    current=trace_identity(p)
                     if is_trace(a.trace_file):
-                        from .analysis import bindings
-                        with TraceReader(a.trace_file,a.allow_partial) as reader:
-                            offset,n=reader.time_span(a.start,a.end) if a.start is not None or a.end is not None else reader.span(a.offset,a.count)
-                            from .measurement import validate_decode
-                            b=bindings(config);fields={f["name"]:f for f in reader.header["signals"]}
-                            for k,fmt in validate_decode(config,b).items():
-                                f=fields.get(b[k],{})
-                                if f.get("type")!="uint" or f.get("width")!=fmt["width"]:raise ValidationError(f"Decode width/type mismatch for {k}")
-                            trace=reader.page(offset,n,list(dict.fromkeys(b.values())))["rows"]
+                        trace,result=plot_file(a.trace_file,config,a.offset,a.count,a.allow_partial,a.start,a.end,
+                                               analysis_identity=current,return_rows=True)
                     else:
                         trace=json.loads(Path(a.trace_file).read_text());trace=trace[a.offset:] if a.count is None else trace[a.offset:a.offset+a.count]
-                    result=evaluate(config,trace)
+                        result=evaluate(config,trace)
+                        result["trace_source"]=source_check(None,current)
                 else:
                     with p.build(trust=a.trust) as s:
                         try:trace,result=acquire(s,config,a.duration,a.sample_period,a.max_events)
@@ -311,7 +310,10 @@ def main(argv=None):
                 result=replay(p,read(a.record,"record"),a.trust);exit_code=0 if result["passed"] else 1
             elif a.command=="compare-traces":
                 from .debug import compare
+                from .tracefile import source_check
                 result=compare(p,json.loads(Path(a.expected).read_text()),json.loads(Path(a.observed).read_text()),a.atol,a.rtol)
+                # Raw JSON rows have no embedded capture identities.
+                result["trace_source"]=source_check(None,None,pair=True)
                 exit_code=0 if result["passed"] else 1
             elif a.command in ("until","state-inspect"):
                 with p.build(trust=a.trust) as s:

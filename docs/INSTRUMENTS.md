@@ -79,6 +79,43 @@ JSON trace files still work as before (row ranges only). With --save-trace,
 plot may export the selected bounded window to JSON. Streaming imports/exports
 remain ordinary files. Side-effect-free reads do not execute model code.
 
+### Check which project produced the samples
+
+Inspect `result.trace_source.status` when using `measure` or `plot` with
+`--trace-file`. The source check is separate from `passed` and the exit code.
+For example, a capture from a board with a register set to 42 can pass a
+minimum-of-42 assertion while the open project sets the register to zero.
+The result still describes the saved samples and reports `mismatch`.
+
+| Status | Meaning |
+|---|---|
+| `match` | The executable graph, its inputs, engine version and engine source agree. |
+| `mismatch` | At least one of those fields differs. Inspect `differences` and `warning` before accepting the result. |
+| `unknown` | A source identity is missing or incomplete. Raw JSON rows and CSV imports cannot establish their project of origin. |
+| `unpaired` | The trace has an identity but no project or second trace was supplied, as with standalone `trace-measure`. |
+
+`trace_source.capture` identifies the recorded data and `trace_source.analysis`
+identifies the project used to analyze it. In `measure`, `configuration.project`
+continues to describe the selected project. `trace-compare` reports the two
+sources as `expected` and `observed`. The JSON-only `compare-traces` command
+reports `unknown` for bare rows.
+
+With `basis: "executable"`, plot saves, revision changes and block positions
+can make `authoring_match` false while the model still matches. A changed
+parameter or input file changes the executable identity. For captures that
+predate executable identities, `basis: "authoring"` indicates a conservative
+comparison of the complete graph and authored files, including layouts.
+File inventories are summarized by their digests in both modes.
+Use `trace-info` for the capture's full header and
+`trace-info --verify` to check file integrity separately. A source match
+doesn't certify equal samples, initial state or external callback behavior.
+
+The browser and TCP sessions check saved windows against their project. The
+browser displays warnings with the plot and preview. Offline checks need
+neither a compiler nor a running simulator. In Python, pass
+`analysis_identity=jem.repro.trace_identity(project)` to `measure_file` or
+`plot_file` to check against a project.
+
 ```sh
 python -m jem trace-measure capture.jemtrace metrics.json --start 1ms --end 4ms
 python -m jem plot examples/rf_lab examples/rf_lab/layouts/psd.json

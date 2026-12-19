@@ -107,7 +107,7 @@ Accepted operations:
 | `run --duration 10us --probe X --sample-period 100ns` | Final state, sample count, time-indexed trace and execution report. `--clock CLK --edges N` steps clock edges instead. `--csv FILE` saves traces; `--no-trace` avoids allocation; `--profile-callbacks` reports host callback time/calls; `--profile-native` adds exact evaluation counts and sampled compute timings by node/domain. |
 | `capture`, `spectrum`, `plot` | Trigger capture, spectral bins, mathematical instrument plots/measurements. Saved definitions allow later reanalysis from `--trace-file`. |
 | `verify PROJECT REFERENCE` | Passed comparisons, failures, observed values, metrics, project/reference/direct-source identities. |
-| `experiment PROJECT DEFINITION` | Sweep cases, timed checks and comparison metrics. |
+| `experiment PROJECT DEFINITION` | Sweep cases, timed checks and comparison metrics. Capture comparisons default to exact digital equality. Set `atol` or `rtol` explicitly to allow deviations. |
 | `accuracy`, `benchmark`, `benchmark-mixed` | Independent analytic convergence tests, correctness, synthetic throughput and memory measurements. |
 
 Execution report: `engine`, `requested_engine`, `fallback_reasons` (may
@@ -170,6 +170,8 @@ without running external model code or peers. Recording must start at zero.
 `run --manifest FILE` saves pinned identity, timing and final state digest.
 Artifacts are trusted and same-build/host only; recording and checkpoint modes
 are separate. Files are bounded and integrity checked.
+Unreferenced plot JSON under `layouts/` can change without invalidating a
+checkpoint or recording. Model inputs in that directory remain pinned.
 
 | Command | Readback |
 |---|---|
@@ -206,6 +208,11 @@ reader. Existing JSON captures remain supported. Trace session actions
 `stream`, `trace_list`, `trace_info`, `trace_page`, `trace_preview`,
 `trace_plot`, `trace_measure` share common APIs; simple names resolve into
 runs/traces/. Standalone CLI for very long synchronous acquisitions.
+
+Check `result.trace_source.status` separately from numeric `passed` when
+analyzing a saved capture. Cross-project analysis is allowed. A `mismatch`
+includes a warning and the differing fields. Raw JSON and imported CSV report
+`unknown`. See [source checks](INSTRUMENTS.md#check-which-project-produced-the-samples).
 
 New plot modes: psd (Welch), network (H1/coherence/phase/group delay), tone
 (coherent-bin response), iq (EVM with explicit reference), scope (triggered

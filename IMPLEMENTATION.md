@@ -41,6 +41,14 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Grouped the **Blocks** palette into 10 collapsible functional categories alphabetized within each category, and converted the **Signal Explorer** into a compact, filterable, scrollable, alphabetized list beside the waveform canvas (`All` / `None` quick toggles).
 - Moved the **Trust code** toggle directly into the top toolbar (enabled by default, configurable in Preferences) and added a live `v0.8.8` version pill in the top header ribbon (served in both HTML and `/api/project`).
 
+## Verification changes (PR #2)
+
+- Experiment captures compare raw digital words exactly by default. Results
+  expose the effective tolerances for each comparison.
+- Saved-trace analysis reports source differences separately from numeric
+  failures. Browser plots and previews surface warnings. The tests cover
+  saving, editing and removing plots across checkpoint restore and replay.
+
 ## v0.8.7 browser workspace, file drawer, and editor parity
 
 - Added left-hand **Explorer** sidebar in the web editor (`jem/web/index.html`, `style.css`, `app.js`) with workspace/example project switching, new project creation (`demo` or `blank`), project cloning into `workspace/`, and a project file tree (`project.json`, `src/`, `components/`, `targets/`, `experiments/`, `layouts/`).

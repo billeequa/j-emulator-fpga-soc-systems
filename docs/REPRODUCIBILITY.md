@@ -27,6 +27,13 @@ manifests for traceability, while presentation-only layout saves do not
 invalidate a running simulation or an otherwise identical checkpoint/replay.
 Direct Python callbacks execute the source bytes checked against the recorded
 hash. Any executable identity mismatch is rejected.
+
+For example, run to 100 ns, save a new plot in `layouts/`, then save a
+checkpoint. Stepping to 110 ns and restoring returns to 100 ns with the new
+plot still on disk. Editing or removing the plot changes the authoring
+inventory only. A JSON file in the same folder that a subsystem references
+as an input still counts toward executable identity.
+
 This is deliberately same-build/host replay, not a portable archival format.
 Compiler identity is not a cryptographic identity of every toolchain binary;
 untracked dependencies and external programs are not captured. Manifests

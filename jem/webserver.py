@@ -11,6 +11,7 @@ from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path,
 from .sim import Simulation
 from .targets import catalog as target_catalog
 from .signals import describe_interfaces as interfaces
+from .tracefile import session_analysis
 
 ASSETS=Path(__file__).with_name("web")
 TEXT_EXTS={".v",".c",".h",".py",".json",".csv",".md",".txt"}
@@ -265,7 +266,7 @@ class Workspace:
             return {"name":name}
         if action=="plot_analyze":
             from .analysis import evaluate
-            return evaluate(body["definition"],self.trace)
+            return session_analysis(p,self.sim,evaluate(body["definition"],self.trace))
         if action=="describe":return interfaces(body.get("nodes",[]),p.root)
         if action=="block":
             from .metadata import block
@@ -309,7 +310,7 @@ class Workspace:
             return {"results":results,"completed":len(results)}
         if action=="measure" and body.get("last_capture"):
             from .measurement import evaluate
-            return evaluate(body["definition"],self.trace)
+            return session_analysis(p,self.sim,evaluate(body["definition"],self.trace))
         if action=="group":
             self.require_writable()
             if body.get("revision")!=p.data.get("revision"):raise ValidationError("Project changed on disk; reload")
@@ -417,7 +418,7 @@ class Workspace:
             from .measurement import acquire
             self.trace,result=acquire(self.sim,body["definition"],duration=body.get("duration"),sample_period=body.get("sample_period"),max_events=min(body.get("max_events",100000),1000000))
             result["execution"]=self.sim.last_run
-            return result
+            return session_analysis(p,self.sim,result)
         if action=="plot_run":
             from .analysis import acquire
             try:
@@ -428,7 +429,7 @@ class Workspace:
                     e.details["capture_preserved"]=True
                     e.final=self.sim.state()
                 raise
-            return {"plot":result,"final":self.sim.state(),"execution":self.sim.last_run}
+            return {"plot":session_analysis(p,self.sim,result),"final":self.sim.state(),"execution":self.sim.last_run}
         if action=="capture":
             result=self.sim.capture(body.get("duration","1us"),body.get("probes",[]),body["trigger"],body.get("threshold",0.5),body.get("edge","rising"),body.get("pre",128),body.get("post",128),min(body.get("max_events",20000),1000000))
             self.trace=result["trace"]

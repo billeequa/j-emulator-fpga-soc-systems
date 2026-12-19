@@ -58,11 +58,25 @@ The experiment runner supports an optional final capture after timed events/chec
 ```json
 {"capture":{"duration":"30us","sample_period":"100ns","comparisons":[
   {"actual":"plant","reference":"reference_plant","atol":0.001,"rtol":0},
-  {"actual":"pi.overflow","expected":0,"atol":0,"rtol":0}
+  {"actual":"pi.overflow","expected":0}
 ]}}
 ```
 
-Each comparison yields sample count, maximum absolute/RMS/relative error, failed sample count and first failure, with tolerance-based pass/fail and CLI exit status. Zero tolerances require exact agreement. A capture has a bounded uniform time grid, and the events and capture share the same event budget. To compare fixed signals as physical quantities, connect decoded views or use model-generated real reference traces.
+The type of `actual` sets the defaults for each capture comparison. Digital
+words, including raw fixed-point values and bit selections, require exact
+agreement by default. Supply an unsigned integer or integer literal string
+that fits the selected width for `expected`, or use a `reference` signal.
+For instance, `0xffffffff` differs from `0xfffffffe` by one and fails by
+default. Setting `"atol": 1` accepts a one-count error. Each omitted tolerance
+defaults to zero on digital signals and `1e-9` on real signals. Timed digital
+`checks` always require exact equality.
+
+Each result reports the effective `atol` and `rtol`, sample count, maximum
+absolute/RMS/relative error, failed sample count and first failure. The CLI
+exits with status 1 if any error exceeds `atol + rtol * abs(reference)`.
+A capture has a bounded uniform time grid, and the events and capture share
+the same event budget. To compare fixed signals as physical quantities, connect
+decoded views or use model-generated real reference traces.
 
 ## Next
 
