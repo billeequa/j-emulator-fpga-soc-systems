@@ -1,4 +1,4 @@
-# J-Emulator
+# J-Emulator-FPGA-SoC-Systems
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
