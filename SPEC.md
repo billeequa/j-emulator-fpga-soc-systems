@@ -134,6 +134,14 @@ Allow independent power, clock, reset and readiness events. A board profile defi
 
 Each run supports initialize, pause, continue, stop, step by time or clock, run until a condition with a time limit, and restart. Live commands enter at a recorded event boundary. Structural edits require a new build. Runtime parameters declare when changes take effect.
 
+### 5.4 Future objective: verified multirate subsystem acceleration
+
+**Deferred beyond the current implementation milestones; do not implement in the initial execution engine.** Once a fast subsystem has been verified in cycle-accurate mode, permit an interchangeable accelerated representation with the same typed interface and common virtual time. The goal is to evaluate the net state transition over many fast clock cycles when interaction with slower subsystems allows it, rather than requiring every internal cycle to be simulated.
+
+Distinguish three modes: (1) cycle-accurate reference execution; (2) compiled, behavior-preserving transition operators where equivalence can be established, such as counter or phase-accumulator advancement and bounded linear state-space lifting; and (3) explicitly approximate mathematical or behavioral models with declared validity conditions and errors. Ordinary native batching is a separate, nearer-term optimization that still executes all required cycles.
+
+An accelerated model must preserve the state, externally observable signals, relevant latency and phase, and events needed at its interface. Advance only to a safe synchronization boundary (including input discontinuities, transactions, interrupts, reset events or required observations); never skip consequential interactions between timescales. Account for fixed-point rounding, saturation, overflow, and feedback when claiming equivalence. Keep the cycle-accurate model as the reference and validate accelerated representations against it, with exact comparisons or documented tolerances. Allow independent selection and fallback to reference execution by subsystem. Favor lightweight, specialized reductions and explicit user models before attempting general automatic reduction of arbitrary HDL.
+
 ## 6. Digital hardware
 
 ### 6.1 Hardware representation and language
