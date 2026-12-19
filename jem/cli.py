@@ -77,7 +77,7 @@ def main(argv=None):
     p=sub.add_parser("experiment");p.add_argument("path");p.add_argument("definition");p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve-tcp");p.add_argument("path");p.add_argument("--port",type=int,default=8767);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("plot");p.add_argument("path");p.add_argument("definition");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--offset",type=int,default=0);p.add_argument("--count",type=int);p.add_argument("--start");p.add_argument("--end");p.add_argument("--allow-partial",action="store_true");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
-    p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
+    p=sub.add_parser("serve"); p.add_argument("path",nargs="?",help="Project folder or project.json (defaults to ./workspace/demo)"); p.add_argument("--port",type=int,default=8765); p.add_argument("--open",action="store_true",help="Open the browser automatically")
     p=sub.add_parser("catalog");p.add_argument("--kind");p.add_argument("--workspace",choices=["fpga","processor","environment","system"])
     p=sub.add_parser("describe");p.add_argument("kind",choices=CATALOG);p.add_argument("--param",action="append",default=[]);p.add_argument("--project")
     p=sub.add_parser("apply");p.add_argument("path");p.add_argument("definition");p.add_argument("--create",metavar="PROFILE");p.add_argument("--dry-run",action="store_true");p.add_argument("--draft",action="store_true");p.add_argument("--atomic",action="store_true",help="Default: stage, validate and publish once");p.add_argument("--validate",action="store_true",help="Default unless --draft");p.add_argument("--policy",choices=["strict","advisory","unconstrained"]);p.add_argument("--full",action="store_true")
@@ -90,7 +90,7 @@ def main(argv=None):
     p=sub.add_parser("fingerprint");p.add_argument("path")
     p=sub.add_parser("layout");p.add_argument("path");p.add_argument("--dry-run",action="store_true")
     p=sub.add_parser("measure");p.add_argument("path");p.add_argument("definition");p.add_argument("--offset",type=int,default=0);p.add_argument("--count",type=int);p.add_argument("--start");p.add_argument("--end");p.add_argument("--allow-partial",action="store_true");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
-    p=sub.add_parser("session");p.add_argument("path");p.add_argument("--port",type=int,default=8765);p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("session");p.add_argument("path");p.add_argument("--port",type=int,default=8765);p.add_argument("--trust",action="store_true");p.add_argument("--open",action="store_true",help="Open the browser automatically")
     p=sub.add_parser("call");p.add_argument("action");p.add_argument("--args",default="{}");p.add_argument("--port",type=int,default=8765)
     p=sub.add_parser("agent-guide",aliases=["guide"]);p.add_argument("--text",action="store_true");p.add_argument("--commands",action="store_true",help="Return live CLI command signatures")
     a=parser.parse_args(argv)
@@ -152,7 +152,7 @@ def main(argv=None):
             if a.command=="call" and isinstance(result,dict) and (result.get("passed") is False or result.get("matched") is False):exit_code=1
         elif a.command=="session":
             from .session import serve_managed
-            serve_managed(a.path,a.port,trust=a.trust);return 0
+            serve_managed(a.path,a.port,trust=a.trust,open_browser=a.open);return 0
         elif a.command=="new":
             if manifest_path(a.path).exists(): raise ValidationError("Project already exists")
             p=demo(a.path,a.profile) if a.demo else Project.new(a.path,a.profile)
@@ -164,7 +164,12 @@ def main(argv=None):
             return 0
         elif a.command=="serve":
             from .webserver import serve
-            serve(a.path,a.port); return 0
+            target=a.path
+            if target is None:
+                target=Path.cwd()/"workspace"/"demo"
+                if not manifest_path(target).exists():
+                    demo(target,"small").save()
+            serve(target,a.port,open_browser=a.open); return 0
         else:
             if a.command in ("plot","measure") and (a.start is not None or a.end is not None):
                 from .tracefile import is_trace

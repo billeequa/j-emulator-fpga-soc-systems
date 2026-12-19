@@ -52,4 +52,28 @@ class TestWeb(unittest.TestCase):
                 process.terminate();process.wait(timeout=5)
                 process.stdout.close()
 
+    def test_serve_default_workspace_auto_creates_demo(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**__import__("os").environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+            process = subprocess.Popen(
+                [sys.executable, "-m", "jem", "serve", "--port", "0"],
+                cwd=directory,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            try:
+                line = process.stdout.readline().strip()
+                self.assertTrue(line.startswith("J-Emulator: http://127.0.0.1:"), line)
+                url = line.split("J-Emulator: ")[1]
+                with urlopen(url + "/api/project", timeout=5) as r:
+                    data = json.load(r)
+                self.assertTrue(data["ok"])
+                self.assertEqual(data["result"]["project"]["name"], "demo")
+                self.assertTrue((Path(directory) / "workspace" / "demo" / "project.json").is_file())
+            finally:
+                process.terminate(); process.wait(timeout=5)
+                process.stdout.close()
+
 if __name__=="__main__":unittest.main()

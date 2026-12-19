@@ -269,7 +269,7 @@ class Workspace:
         self.trace=trace
         if body.get("compact"):return {"samples":len(trace),"time_ps":self.sim.time_ps,"execution":self.sim.last_run,"build":self.sim.build_report}
         return {"trace":trace,"final":self.sim.state(),"execution":self.sim.last_run}
-def serve(path,port=8765,*,trust=False):
+def serve(path,port=8765,*,trust=False,open_browser=False):
     workspace=Workspace(path,trust=trust)
     # Fail before binding if the document is missing or malformed.
     Project.load(path)
@@ -319,8 +319,14 @@ def serve(path,port=8765,*,trust=False):
                 if hasattr(e,"details"):error["execution"]=e.details
                 if hasattr(e,"final"):error["final"]=e.final
                 self.reply(error,400)
-    server=HTTPServer(("127.0.0.1",port),Handler)
-    print(f"J-Emulator: http://127.0.0.1:{server.server_port}",flush=True)
+    try: server=HTTPServer(("127.0.0.1",port),Handler)
+    except OSError as e: raise ValidationError(f"Cannot start web server on 127.0.0.1:{port}: {e}") from e
+    url=f"http://127.0.0.1:{server.server_port}"
+    print(f"J-Emulator: {url}",flush=True)
+    if open_browser:
+        import webbrowser
+        try: webbrowser.open(url)
+        except Exception: pass
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: workspace.close(); server.server_close()

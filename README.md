@@ -8,16 +8,29 @@ JEFSS ("Jeeves") is a lightweight, standalone simulation platform for FPGA logic
 
 Requirements: Python 3.11+, a C11 compiler (`CC`, or `cc`/`gcc`/`clang` on `PATH`), and optionally a modern browser. No pip packages, vendor tools, JavaScript build process, or external simulators. Tested on Linux (GCC/Clang) and Windows (MinGW GCC).
 
+### Quick start (Web UI)
+
+- **Windows:** Double-click `start_web.bat` in the repository folder (or drag any project folder onto it, or right-click → **Send to → Desktop (create shortcut)**).
+- **macOS / Linux:** Run `./start_web.sh` (or `./start_web.sh examples/rf_lab`).
+- **Any terminal:**
+  ```sh
+  python -m jem serve --open
+  ```
+
+Running `serve` without a project path automatically creates and opens a safe local scratch project in `workspace/demo` (git-ignored) and launches `http://127.0.0.1:8765` in your browser. Pass any project folder (e.g., `python -m jem serve examples/control_loop --open`) to open that project instead; stop the server with `Ctrl+C`.
+
+### CLI quick start
+
 ```sh
 git clone https://github.com/billeequa/j-emulator-fpga-soc-systems.git
 cd j-emulator-fpga-soc-systems
 python3 -m jem new demo --demo --profile small
 python3 -m jem check demo --policy strict
 python3 -m jem run demo --clock clk --edges 4
-python3 -m jem serve demo
+python3 -m jem serve demo --open
 ```
 
-Open http://127.0.0.1:8765 for the graphical editor; stop with Ctrl+C. The CLI emits versioned JSON and returns nonzero on errors or failed verification. Use `python3 -m jem --help` and `python3 -m jem catalog` to discover commands and ports.
+The CLI emits versioned JSON and returns nonzero on errors or failed verification. Use `python3 -m jem --help` and `python3 -m jem catalog` to discover commands and ports.
 
 ## Agentic development (v0.8.1)
 

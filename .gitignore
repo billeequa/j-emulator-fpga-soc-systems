@@ -3,6 +3,7 @@ __pycache__/
 .jem-build/
 build/
 runs/
+workspace/
 *.so
 *.dylib
 *.dll

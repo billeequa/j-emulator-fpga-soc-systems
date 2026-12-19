@@ -81,12 +81,12 @@ def peers(project,trust=False):
             try:proc.wait(timeout=3)
             except subprocess.TimeoutExpired:proc.kill();proc.wait()
 
-def serve_managed(path,port,*,trust=False):
+def serve_managed(path,port,*,trust=False,open_browser=False):
     from .webserver import serve
     p=Project.load(path)
     def stop(*_):raise KeyboardInterrupt
     previous=signal.signal(signal.SIGTERM,stop)
     try:
-        with peers(p,trust):serve(path,port,trust=trust)
+        with peers(p,trust):serve(path,port,trust=trust,open_browser=open_browser)
     except KeyboardInterrupt:pass
     finally:signal.signal(signal.SIGTERM,previous)
