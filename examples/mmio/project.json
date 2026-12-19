@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "mmio",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "small",
+      "resources": {
+        "logic": 25000,
+        "registers": 25000,
+        "dsp": 64
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "fabric_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "10ns"
+      },
+      "x": 35,
+      "y": 40
+    },
+    {
+      "id": "cpu_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "24ns"
+      },
+      "x": 35,
+      "y": 240
+    },
+    {
+      "id": "control",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 8,
+        "initial": 0
+      },
+      "x": 255,
+      "y": 40
+    },
+    {
+      "id": "latched",
+      "kind": "register",
+      "device": "fpga0",
+      "params": {
+        "width": 8
+      },
+      "x": 475,
+      "y": 40
+    },
+    {
+      "id": "flags",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 8,
+        "initial": 15
+      },
+      "x": 695,
+      "y": 40
+    },
+    {
+      "id": "cpu",
+      "kind": "processor_mmio",
+      "device": null,
+      "params": {
+        "width": 8,
+        "source": "src/processor/main.c",
+        "bus": "control_bus"
+      },
+      "x": 475,
+      "y": 240
+    }
+  ],
+  "connections": [
+    {
+      "from": "control.out",
+      "to": "latched.a"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "latched.clk"
+    },
+    {
+      "from": "cpu_clk.out",
+      "to": "cpu.clk"
+    }
+  ],
+  "buses": {
+    "control_bus": {
+      "latency": "6ns",
+      "registers": [
+        {
+          "address": 4096,
+          "node": "control",
+          "access": "rw"
+        },
+        {
+          "address": 4100,
+          "node": "latched",
+          "access": "ro"
+        },
+        {
+          "address": 4104,
+          "node": "flags",
+          "access": "w1c"
+        }
+      ]
+    }
+  }
+}

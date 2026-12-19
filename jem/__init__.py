@@ -2,4 +2,4 @@
 from .project import Project, ValidationError, CATALOG, PROFILES
 from .sim import Simulation
 __all__ = ["Project", "Simulation", "ValidationError", "CATALOG", "PROFILES"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

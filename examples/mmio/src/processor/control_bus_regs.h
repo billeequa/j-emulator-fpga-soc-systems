@@ -1,0 +1,14 @@
+/* Generated from project.json; regenerate after map changes. */
+#ifndef JEM_CONTROL_BUS_REGS_H
+#define JEM_CONTROL_BUS_REGS_H
+#include <stdint.h>
+/* rw, 8 bits */
+#define JEM_CONTROL_BUS_CONTROL_ADDR UINT32_C(0x00001000)
+#define JEM_CONTROL_BUS_CONTROL_MASK UINT32_C(0x000000FF)
+/* ro, 8 bits */
+#define JEM_CONTROL_BUS_LATCHED_ADDR UINT32_C(0x00001004)
+#define JEM_CONTROL_BUS_LATCHED_MASK UINT32_C(0x000000FF)
+/* w1c, 8 bits */
+#define JEM_CONTROL_BUS_FLAGS_ADDR UINT32_C(0x00001008)
+#define JEM_CONTROL_BUS_FLAGS_MASK UINT32_C(0x000000FF)
+#endif /* JEM_CONTROL_BUS_REGS_H */

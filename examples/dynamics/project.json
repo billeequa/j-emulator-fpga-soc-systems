@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "revision": 1,
-  "name": "physical",
+  "revision": 2,
+  "name": "dynamics",
   "policy": "advisory",
   "devices": {
     "fpga0": {
@@ -29,41 +29,32 @@
       "kind": "real_constant",
       "device": null,
       "params": {
-        "value": 1000
+        "value": 1
       },
       "x": 290,
       "y": 70
     },
     {
-      "id": "state",
-      "kind": "integrator",
+      "id": "decay",
+      "kind": "real_constant",
       "device": null,
       "params": {
-        "initial": 0
+        "value": 1
       },
       "x": 500,
       "y": 70
     },
     {
-      "id": "scaled",
-      "kind": "gain",
+      "id": "state",
+      "kind": "python_state",
       "device": null,
       "params": {
-        "scale": 2
+        "source": "src/environment/state.py",
+        "param": 0.001,
+        "initial": 0
       },
       "x": 710,
       "y": 70
-    },
-    {
-      "id": "digitized",
-      "kind": "adc",
-      "device": null,
-      "params": {
-        "width": 8,
-        "scale": 1
-      },
-      "x": 80,
-      "y": 230
     }
   ],
   "connections": [
@@ -72,16 +63,12 @@
       "to": "state.a"
     },
     {
+      "from": "decay.out",
+      "to": "state.b"
+    },
+    {
       "from": "sample.out",
       "to": "state.clk"
-    },
-    {
-      "from": "state.out",
-      "to": "scaled.a"
-    },
-    {
-      "from": "scaled.out",
-      "to": "digitized.a"
     }
   ]
 }

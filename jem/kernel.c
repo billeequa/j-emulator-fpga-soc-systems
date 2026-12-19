@@ -6,7 +6,7 @@
 #include <math.h>
 #include <limits.h>
 enum { CONST, CLOCK, COUNTER, REG, ADD, XOR, AND, OR, NOT, MUL, CALLBACK,
-       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK };
+       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER };
 typedef uint64_t (*Callback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 typedef double (*RealCallback)(double,double,uint64_t,double,double);
 typedef struct {
@@ -37,10 +37,15 @@ static uint64_t compute(Sim *s,size_t i) {
         case OR: return a|b;
         case NOT: return ~a;
         case MUL: return a*b;
-        case CALLBACK: case CLOCKED_CALLBACK: return n->fn(a,b,s->time,old,p);
+        case CALLBACK: case CLOCKED_CALLBACK: case MMIO_TASK: return n->fn(a,b,s->time,old,p);
         case REAL_CALLBACK: case REAL_CLOCKED_CALLBACK: return bits(n->real_fn(real(a),real(b),s->time,real(old),real(p)));
         case COUNTER: return old+p;
         case REG: return a;
+        case REG_ENABLE: return b ? a : old;
+        case RESET_REGISTER: return b ? n->init : a;
+        case RESET_COUNTER: return b ? n->init : old+p;
+        case SHIFT_LEFT: return b < 64 ? a << b : 0;
+        case SHIFT_RIGHT: return b < 64 ? a >> b : 0;
         case REAL_ADD: return bits(real(a)+real(b));
         case REAL_GAIN: return bits(real(a)*real(p));
         case INTEGRATOR: return bits(real(old)+real(a)*(double)s->nodes[n->clk].period*1e-12);
@@ -113,5 +118,17 @@ int jem_step(Sim *s,uint64_t limit) {
 int jem_set(Sim *s,size_t i,uint64_t v) {
     int k=s->nodes[i].kind;
     if(k!=CONST && k!=REAL_CONST) return -1;
+    s->v[i]=v&s->nodes[i].mask; settle(s); return 0;
+}
+
+/* Synchronize time for due transactions before processing coincident edges.
+ * The caller cannot skip any pending native clock events.
+ */
+int jem_prepare(Sim *s,uint64_t t) {
+    if(t<s->time || t>jem_next(s)) return -1;
+    s->time=t; settle(s); return 0;
+}
+int jem_mmio_write(Sim *s,size_t i,uint64_t v) {
+    if(i>=s->n || s->nodes[i].kind!=MMIO_REGISTER) return -1;
     s->v[i]=v&s->nodes[i].mask; settle(s); return 0;
 }

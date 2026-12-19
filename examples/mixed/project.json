@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 1,
+  "revision": 2,
   "name": "mixed",
   "policy": "advisory",
   "devices": {
@@ -57,7 +57,7 @@
       "kind": "verilog",
       "device": "fpga0",
       "params": {
-        "source": "transform.v"
+        "source": "src/fpga/transform.v"
       },
       "x": 475,
       "y": 30
@@ -67,7 +67,7 @@
       "kind": "python",
       "device": null,
       "params": {
-        "source": "environment.py"
+        "source": "src/environment/environment.py"
       },
       "x": 695,
       "y": 30
@@ -77,7 +77,7 @@
       "kind": "processor",
       "device": null,
       "params": {
-        "source": "supervisor.c",
+        "source": "src/processor/supervisor.c",
         "param": 2,
         "allow_async": true
       },

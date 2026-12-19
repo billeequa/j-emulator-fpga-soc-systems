@@ -65,7 +65,7 @@ class TestJem(unittest.TestCase):
         p.save(); self.assertEqual(Project.load(self.path).data["devices"]["fpga0"]["resources"]["logic"],1)
         p.retarget("fpga0","large");self.assertFalse(p.check("strict")["warnings"])
     def test_mixed_imports(self):
-        p=Project.load(ROOT/"examples/mixed.json")
+        p=Project.load(ROOT/"examples/mixed")
         with self.assertRaisesRegex(ValidationError,"trust"):p.build()
         with p.build(trust=True) as s:
             result=s.step("fabric_clk",10)
@@ -81,10 +81,10 @@ class TestJem(unittest.TestCase):
         q=Project.new(self.path).add("verilog","v",source="bad.v")
         with self.assertRaisesRegex(ValidationError,"unsupported Verilog"):q.check()
     def test_physical(self):
-        with Project.load(ROOT/"examples/physical.json").build() as s:
+        with Project.load(ROOT/"examples/physical").build() as s:
             s.step("sample",4);self.assertAlmostEqual(s.peek("state"),4);self.assertEqual(s.peek("digitized"),8)
     def test_imported_real_state(self):
-        with Project.load(ROOT/"examples/dynamics.json").build(trust=True) as s:
+        with Project.load(ROOT/"examples/dynamics").build(trust=True) as s:
             s.step("sample",1000)
             self.assertAlmostEqual(s.peek("state"),1-.999**1000,places=12)
     def test_native_real_state(self):

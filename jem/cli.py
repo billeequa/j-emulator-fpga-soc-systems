@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from .project import Project, ValidationError, CATALOG, PROFILES
+from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path
 from .sim import export_csv
 
 def demo(path,profile="unconstrained"):
@@ -22,10 +22,17 @@ def readval(s):
     except json.JSONDecodeError: return s
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.1")
+    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.2")
     sub=parser.add_subparsers(dest="command",required=True)
     p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",choices=PROFILES,default="unconstrained"); p.add_argument("--demo",action="store_true")
     p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
+    p=sub.add_parser("import"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("source"); p.add_argument("--param",action="append",default=[])
+    p=sub.add_parser("bus"); p.add_argument("path"); p.add_argument("id"); p.add_argument("--latency",default="10ns")
+    p=sub.add_parser("map"); p.add_argument("path"); p.add_argument("bus"); p.add_argument("address"); p.add_argument("node"); p.add_argument("--access",choices=["rw","ro","wo","w1c","rc"],default="rw")
+    p=sub.add_parser("header"); p.add_argument("path"); p.add_argument("bus"); p.add_argument("--output")
+    p=sub.add_parser("clone"); p.add_argument("path"); p.add_argument("destination")
+    p=sub.add_parser("transact"); p.add_argument("path"); p.add_argument("bus"); p.add_argument("op",choices=["read","write"]); p.add_argument("address"); p.add_argument("--value",type=lambda s:int(s,0),default=0);p.add_argument("--duration",default="0ns");p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("registers"); p.add_argument("path"); p.add_argument("--duration",default="0ns"); p.add_argument("--trust",action="store_true")
     p=sub.add_parser("edit"); p.add_argument("path"); p.add_argument("id"); p.add_argument("--param",action="append",required=True)
     p=sub.add_parser("remove"); p.add_argument("path"); p.add_argument("id")
     p=sub.add_parser("disconnect"); p.add_argument("path"); p.add_argument("destination")
@@ -33,7 +40,7 @@ def main(argv=None):
     p=sub.add_parser("device"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile",choices=PROFILES)
     p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile",choices=PROFILES)
     p=sub.add_parser("check",aliases=["resources"]); p.add_argument("path"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
-    p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
+    p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--transactions",action="store_true"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
     sub.add_parser("catalog")
     a=parser.parse_args(argv)
@@ -41,7 +48,7 @@ def main(argv=None):
         if a.command=="catalog":
             result={"blocks":{k:{"ports":v[1],"workspace":v[2]} for k,v in CATALOG.items()},"profiles":PROFILES}
         elif a.command=="new":
-            if Path(a.path).exists(): raise ValidationError("Project already exists")
+            if manifest_path(a.path).exists(): raise ValidationError("Project already exists")
             p=demo(a.path,a.profile) if a.demo else Project.new(a.path,a.profile)
             p.save(); result=p.data
         elif a.command=="serve":
@@ -49,15 +56,29 @@ def main(argv=None):
             serve(a.path,a.port); return 0
         else:
             p=Project.load(a.path)
-            if a.command in ("add","edit"):
+            if a.command in ("add","edit","import"):
                 params={}
                 for item in a.param:
                     k,sep,v=item.partition("=")
                     if not sep: raise ValidationError("Use --param KEY=VALUE")
                     params[k]=readval(v)
                 if a.command=="add": p.add(a.kind,a.id,**params)
+                elif a.command=="import":p.import_source(a.kind,a.id,a.source,**params)
                 else: p.edit(a.id,**params)
                 p.save(); result=p.data
+            elif a.command=="bus":p.add_bus(a.id,a.latency).save();result=p.data
+            elif a.command=="map":p.map_register(a.bus,a.address,a.node,a.access).save();result=p.data
+            elif a.command=="header":result={"header":str(p.register_header(a.bus,a.output))}
+            elif a.command=="clone":result=p.clone(a.destination).data
+            elif a.command=="transact":
+                with p.build(trust=a.trust) as s:
+                    s.run(a.duration,[])
+                    result=s.transact(a.bus,a.op,a.address,a.value)
+                    result["registers"]=s.registers()
+            elif a.command=="registers":
+                with p.build(trust=a.trust) as s:
+                    s.run(a.duration,[])
+                    result={"time_ps":s.time_ps,"registers":s.registers(),"transactions":s.transactions()}
             elif a.command=="remove": p.remove(a.id).save(); result=p.data
             elif a.command=="disconnect": p.disconnect(a.destination).save(); result=p.data
             elif a.command=="connect": p.connect(a.source,a.destination).save(); result=p.data
@@ -72,6 +93,7 @@ def main(argv=None):
                         trace=s.run(a.duration,a.probe)
                         if a.csv: export_csv(a.csv,trace)
                         result={"final":s.state(),"samples":len(trace),"trace":trace if not a.csv else None}
+                    if a.transactions:result["transactions"]=s.transactions();result["registers"]=s.registers()
         print(json.dumps({"ok":True,"result":result},allow_nan=False)); return 0
     except (ValidationError,ValueError,OSError,KeyError,TypeError) as e:
         print(json.dumps({"ok":False,"error":str(e)})); return 2

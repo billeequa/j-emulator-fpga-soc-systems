@@ -3,13 +3,16 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 import secrets
-from .project import Project, ValidationError, CATALOG, PROFILES
+import hashlib
+import os
+import tempfile
+from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, safe_source
 from .sim import Simulation
 
 ASSETS=Path(__file__).with_name("web")
 class Workspace:
     def __init__(self,path):
-        self.path=Path(path).resolve()
+        self.path=manifest_path(path)
         self.sim=None
         self.revision=None
     def close(self):
@@ -25,14 +28,38 @@ class Workspace:
             if data.get("schema")!=1 or not isinstance(data.get("nodes"),list) or not isinstance(data.get("connections"),list) or not isinstance(data.get("devices"),dict):
                 raise ValidationError("Invalid project document")
             p=Project(self.path,data); p.save(); self.close(); return p.data
+        if action in ("source_read","source_write"):
+            node=next((n for n in p.data["nodes"] if n["id"]==body.get("node")),None)
+            if node is None:raise ValidationError("Unknown node")
+            path=safe_source(p.root,node["params"].get("source"))
+            if path.suffix.lower() not in (".c",".v",".py",".h"):raise ValidationError("Unsupported source extension")
+            original=path.read_bytes()
+            if len(original)>1_000_000:raise ValidationError("Source exceeds editor size limit")
+            digest=hashlib.sha256(original).hexdigest()
+            if action=="source_read":return {"source":path.relative_to(p.root).as_posix(),"text":original.decode("utf-8"),"hash":digest,"revision":p.data["revision"]}
+            if body.get("revision")!=p.data["revision"] or body.get("hash")!=digest:
+                raise ValidationError("Project or source changed on disk; reload instead of overwriting")
+            replacement=body["text"].encode("utf-8")
+            if len(replacement)>1_000_000:raise ValidationError("Source exceeds editor size limit")
+            fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".jem-source-")
+            try:
+                with os.fdopen(fd,"wb") as f:f.write(replacement)
+                os.replace(tmp,path)
+            finally:
+                if os.path.exists(tmp):os.unlink(tmp)
+            p.save();self.close();return {"project":p.data,"hash":hashlib.sha256(replacement).hexdigest()}
         if action=="check": return p.check()
         if action=="reset":
             self.close(); return {"time_ps":0,"values":{}}
-        if action in ("run","step","set"):
+        if action in ("run","step","set","registers","transact"):
             rev=p.data["revision"]
             if not self.sim or self.revision!=rev:
                 self.close(); self.sim=p.build(trust=body.get("trust") is True); self.revision=rev
             assert self.sim
+            if action=="registers":return {"registers":self.sim.registers(),"transactions":self.sim.transactions(),"final":self.sim.state()}
+            if action=="transact":
+                result=self.sim.transact(body["bus"],body["op"],body["address"],body.get("value",0))
+                return {"result":result,"registers":self.sim.registers(),"final":self.sim.state()}
             if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1))}
             if action=="set":
                 self.sim.set(body["id"],body["value"]); return {"final":self.sim.state()}

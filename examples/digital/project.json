@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 1,
+  "revision": 2,
   "name": "digital",
   "policy": "advisory",
   "devices": {

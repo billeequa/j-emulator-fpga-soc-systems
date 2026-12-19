@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from .project import CATALOG, MAX_TIME, PLUGINS, ValidationError, ticks, _uint, _number
+from .mmio import BusRuntime, Request, OPS, validate_buses, address
 
 U=ct.c_uint64
 CB=ct.CFUNCTYPE(U,U,U,U,U,U)
@@ -21,11 +22,18 @@ class Node(ct.Structure):
 def bits(v): return struct.unpack("=Q",struct.pack("=d",v))[0]
 def real(v): return struct.unpack("=d",struct.pack("=Q",v))[0]
 
+class TaskInput(ct.Structure):
+    _fields_=[("abi",ct.c_uint32),("status",ct.c_uint32),("data",ct.c_uint32),("first",ct.c_uint32),
+              ("time_ps",U),("state",U),("a",U),("b",U),("param",U)]
+class TaskOutput(ct.Structure):
+    _fields_=[("operation",ct.c_uint32),("address",ct.c_uint32),("value",ct.c_uint32),
+              ("reserved",ct.c_uint32),("delay_ps",U),("state",U),("output",U)]
+
 def compile_lib(source, build):
     source=Path(source)
     suffix=".dylib" if sys.platform=="darwin" else ".dll" if os.name=="nt" else ".so"
     compiler=shlex.split(os.environ.get("CC","cc"))
-    flags=["-std=c11","-O2","-shared"]+([] if os.name=="nt" else ["-fPIC"])
+    flags=["-std=c11","-O2","-shared","-I",str(Path(__file__).with_name("include"))]+([] if os.name=="nt" else ["-fPIC"])
     # Custom imports are compiled fresh, including any changed local headers.
     build.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(suffix=suffix,dir=build); os.close(fd)
@@ -40,6 +48,8 @@ class Simulation:
         self.nodes,self.order,self.report=project.elaborate(policy)
         self.ids={n["id"]:i for i,n in enumerate(self.nodes)}
         self.errors=[]; self.keep=[]; self.handle=None
+        self.bus=BusRuntime(validate_buses(project.data.get("buses",{}),self.nodes))
+        self.tasks={}; self._issued=[]; self._host_result=None
         self.temp=tempfile.TemporaryDirectory(prefix="jem-")
         build=Path(self.temp.name)
         if any(n["kind"] in PLUGINS for n in self.nodes) and not trust:
@@ -51,7 +61,8 @@ class Simulation:
                 ("jem_create",[ct.POINTER(Node),ct.c_size_t,ct.POINTER(ct.c_size_t),ct.c_size_t],ct.c_void_p),
                 ("jem_free",[ct.c_void_p],None),("jem_time",[ct.c_void_p],U),
                 ("jem_value",[ct.c_void_p,ct.c_size_t],U),("jem_next",[ct.c_void_p],U),
-                ("jem_step",[ct.c_void_p,U],ct.c_int),("jem_set",[ct.c_void_p,ct.c_size_t,U],ct.c_int)]:
+                ("jem_step",[ct.c_void_p,U],ct.c_int),("jem_set",[ct.c_void_p,ct.c_size_t,U],ct.c_int),
+                ("jem_prepare",[ct.c_void_p,U],ct.c_int),("jem_mmio_write",[ct.c_void_p,ct.c_size_t,U],ct.c_int)]:
                 f=getattr(self.lib,name); f.argtypes=args; f.restype=out
             arr=(Node*len(self.nodes))()
             for i,n in enumerate(self.nodes):
@@ -61,7 +72,7 @@ class Simulation:
                 if k in ("gain","adc","dac") or (k in PLUGINS and n["type"]=="real"): param=bits(param)
                 fn=CB(); real_fn=REAL_CB()
                 if k in PLUGINS:
-                    cb=self._callback(n,build)
+                    cb=self._task(n,build) if k=="processor_mmio" else self._callback(n,build)
                     self.keep.append(cb)
                     if n["type"]=="real": real_fn=cb
                     else: fn=cb
@@ -74,6 +85,37 @@ class Simulation:
         except BaseException:
             self.close()
             raise
+    def _task(self,n,build):
+        lib=compile_lib(n["source"],build)
+        self.keep.append(lib)
+        try: f=lib.jem_task
+        except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
+        f.argtypes=[ct.POINTER(TaskInput),ct.POINTER(TaskOutput)]; f.restype=None
+        task={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False}
+        self.tasks[n["id"]]=task
+        def invoke(a,b,t,old,param):
+            if task["halted"] or task["pending"] or t<task["wake"]: return old
+            try:
+                inp=TaskInput(1,task["status"],task["data"],int(task["first"]),t,task["state"],a,b,param)
+                out=TaskOutput(0,0,0,0,0,task["state"],old)
+                f(ct.byref(inp),ct.byref(out))
+                if out.reserved or out.operation not in OPS:
+                    raise ValidationError("Invalid task request")
+                task["first"]=False;task["state"]=out.state
+                task["status"]=0;task["data"]=0
+                op=OPS[out.operation]
+                if op in ("read","write"):
+                    task["pending"]=True
+                    self._issued.append(Request(n["id"],n["params"]["bus"],op,out.address,out.value))
+                elif op=="wait":
+                    if t+out.delay_ps>MAX_TIME: raise ValidationError("Task wait overflow")
+                    task["wake"]=t+out.delay_ps
+                elif op=="halt":task["halted"]=True
+                return out.output
+            except Exception as e:
+                self.errors.append(f"{n['id']} at {t}ps: {e}")
+                return old
+        return CB(invoke)
     def _callback(self,n,build):
         path=n["source"]
         is_real=n["type"]=="real"
@@ -111,14 +153,49 @@ class Simulation:
         i=self._id(id); v=self.lib.jem_value(self.handle,i)
         return real(v) if self.nodes[i]["type"]=="real" else v
     def state(self):
-        return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in self.ids}}
+        return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in self.ids},
+                "tasks":{k:dict(v) for k,v in self.tasks.items()}}
     def set(self,id,value):
         i=self._id(id); n=self.nodes[i]
         v=bits(_number(value,id)) if n["type"]=="real" else _uint(value,n["width"],id)
         if self.lib.jem_set(self.handle,i,v): raise ValidationError("Only constants are mutable in v0.1")
         self._check()
+    def _write_register(self,id,value):
+        i=self._id(id)
+        if self.lib.jem_mmio_write(self.handle,i,value):
+            raise ValidationError(f"{id}: cannot write register")
+    def registers(self,bus=None):
+        """Side-effect-free register inspector, including write-only state."""
+        if bus is not None and bus not in self.bus.buses:raise ValidationError(f"Unknown bus {bus}")
+        return [{"bus":b,"address":addr,**desc,"value":self.peek(desc["node"])}
+                for b,cfg in self.bus.buses.items() if bus is None or bus==b
+                for addr,desc in sorted(cfg["registers"].items())]
+    def transactions(self):
+        return {"records":list(self.bus.log),"dropped":self.bus.dropped}
+    def transact(self,bus,op,addr,value=0,max_events=100_000):
+        """Issue a timed debugger transaction on the same ordered bus."""
+        if bus not in self.bus.buses or op not in ("read","write"):raise ValidationError("Unknown bus or operation")
+        self._host_result=None
+        ready=self.bus.submit(Request("__host__",bus,op,address(addr),_uint(value,32,"write value")),self.time_ps)
+        for _ in range(max_events):
+            self._advance(ready)
+            if self._host_result is not None:
+                status,data=self._host_result
+                return {"status":status,"data":data,"time_ps":self.time_ps}
+        raise ValidationError("Transaction event limit reached")
     def _advance(self,limit):
-        r=self.lib.jem_step(self.handle,limit)
+        t=min(limit,self.lib.jem_next(self.handle),self.bus.next_time())
+        if self.bus.next_time()==t:
+            # Complete due transactions at t, before any coincident sampling edge.
+            if self.lib.jem_prepare(self.handle,t):raise ValidationError("Invalid bus event time")
+            for issuer,status,data in self.bus.complete(t,self.peek,self._write_register):
+                if issuer=="__host__":self._host_result=(status,data)
+                else:self.tasks[issuer].update(pending=False,status=status,data=data)
+        r=self.lib.jem_step(self.handle,t)
+        # Tasks at coincident edges issue in stable instance-ID order.
+        for request in sorted(self._issued,key=lambda req:req.issuer):
+            self.bus.submit(request,self.time_ps)
+        self._issued.clear()
         if r<0: raise ValidationError("Cannot reverse time")
         self._check()
         return r

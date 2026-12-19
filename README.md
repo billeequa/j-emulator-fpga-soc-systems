@@ -1,150 +1,206 @@
 # J-Emulator
 
-A lightweight local simulation laboratory for digital logic, embedded C tasks and external systems. Build a project in a browser or with Python and the command line, allocate its blocks to virtual FPGA devices, and execute the same saved design without a browser.
+A standalone simulation laboratory for FPGA logic, embedded C software and external systems. Build and inspect projects locally in a browser, through a CLI, or from Python. Save the wiring as JSON and keep every implementation as an ordinary source file.
 
-**Version 0.1.0 — initial prototype.** The software implements an initial subset of [SPEC.md](SPEC.md). It is deliberately independent of commercial FPGA tools and external simulators. The specification remains the longer-term design, not a list of already implemented features.
+**Version 0.2.0 — development prototype.** This version implements an initial subset of [SPEC.md](SPEC.md), including folder-based projects and native C memory-mapped register transactions. The full design remains a roadmap. See [IMPLEMENTATION.md](IMPLEMENTATION.md) for the current implementation boundaries.
 
 ## Requirements
 
-- Python 3.11 or newer
-- A C11 compiler accessible as `cc` (or set the environment variable `CC`, e.g. `CC=gcc`)
+- Python 3.11+ (standard library only)
+- A C11 compiler accessible as `cc` or via the `CC` environment variable
 - A modern browser for the optional graphical editor
 
-No Python packages, FPGA SDK, Node.js installation or cloud service are required. Use a Linux or macOS terminal (Windows users can use WSL). The implementation was tested on Linux with Python 3.12 and GCC. Native Windows and macOS have not been tested.
+No vendor FPGA tools, external simulator, Python packages, JavaScript build process or cloud service are required. Use a Linux terminal or WSL on Windows. Tested on Linux with Python 3.12 and GCC; native macOS/Windows builds have not been verified.
 
 ## Quick start
-
-Clone the repository using your GitHub account with access, then enter it:
 
 ```sh
 git clone https://github.com/billeequa/j-emulator-fpga-soc-systems.git
 cd j-emulator-fpga-soc-systems
-python3 -m jem new demo.json --demo --profile small
-python3 -m jem check demo.json --policy strict
-python3 -m jem run demo.json --clock clk --edges 4
-python3 -m jem serve demo.json
+python3 -m jem new demo --demo --profile small
+python3 -m jem check demo --policy strict
+python3 -m jem run demo --clock clk --edges 4
+python3 -m jem serve demo
 ```
 
-The four-edge run returns a JSON result containing `time_ps: 40000` and `count: 4`. The final capture register is 0 because it samples the previous counter value XOR 3 on the fourth edge.
+The run returns JSON with `time_ps: 40000` and `count: 4`. Open http://127.0.0.1:8765 to use the editor. Stop the local server with Ctrl+C. Select a different port with `--port 9000`.
 
-Open **http://127.0.0.1:8765** in your browser after the server starts. Stop it with Ctrl+C. A different port can be selected using `--port 9000`. The C kernel is built on demand into a temporary directory. The browser is served from the local machine, and no remote connection is needed.
+## Project folders
 
-### Browser editor
+Creating a project with a folder name produces this structure:
 
-- Choose System, Processor, FPGA or Environment to filter the shared project graph. System shows all connections, including cross-workspace ones.
-- Add a block from the component palette. Drag its header to arrange it. Choose an output port and then an input port to connect them.
-- Select a block to edit its parameters (JSON), assign its FPGA device, disconnect wires or remove it.
-- Add FPGA instances and select or edit their resource limits in the Devices section.
-- Save the project; Validate checks the wiring and budgets. Run advances virtual time by the selected duration, Step edge advances the selected clock, and Reset discards simulation state.
-- Select signals under Signal explorer. The plot shows values from the most recent run or stepped samples. Each selected signal has its own vertical scale.
+```text
+demo/
+  project.json
+  src/
+    processor/
+    fpga/
+    environment/
+  components/
+  targets/
+  experiments/
+  layouts/
+  runs/
+```
 
-The server edits the JSON file selected at launch. Create and open other projects using the CLI. A saved graph is the same graph the CLI and Python API load. Reload after an external edit. A stale browser save is rejected instead of overwriting a newer revision. Structural saves reset the running simulation.
-
-### CLI construction and experiments
-
-All commands return a single JSON result with `ok` and either `result` or `error`. Nonzero exit status indicates an error.
+`project.json` holds stable component IDs, named port connections, device profiles, parameters, clock assignments, register maps, relative source paths and diagram positions. Write C, Verilog and Python in real source files. Headers and helper files remain ordinary files under the project. Empty workspace folders are created on new/save; Git does not track empty directories. You can still load an older standalone `.json` project, but new projects default to folders.
 
 ```sh
-python3 -m jem --help
-python3 -m jem catalog
-python3 -m jem new counter.json --profile medium
-python3 -m jem add counter.json clock clk --param period=10ns
-python3 -m jem add counter.json counter count --param width=8
-python3 -m jem connect counter.json clk.out count.clk
-python3 -m jem check counter.json
-python3 -m jem run counter.json --duration 100ns --probe count --csv count.csv
-python3 -m jem edit counter.json count --param increment=2
-python3 -m jem device counter.json fpga1 large
-python3 -m jem retarget counter.json fpga0 small
-python3 -m jem resources counter.json --policy strict
+python3 -m jem clone examples/mmio working-copy
+python3 -m jem serve working-copy
 ```
 
-Use `disconnect PROJECT DESTINATION` to remove an input connection and `remove PROJECT ID` to remove a block and its wires. Each CLI run starts from the saved initial conditions. Use the Python API or the persistent browser session for a sequence of runs and live changes. To copy a project with imported files, copy its containing directory and retain its relative source paths. Device budgets are pinned in each JSON project; changing a profile in code will not change existing projects.
+Clone creates a new folder with its authored source and metadata, excludes compiled binaries and run artifacts, and pins the device budgets. It refuses an existing destination. Projects with absolute or escaping source paths are rejected. Copy dependent headers into the appropriate source directory when importing an existing C file.
 
-### Python API
+## Examples
 
-From the repository root:
+All examples are self-contained folder projects. Run from the repository root.
+
+| Project | Purpose | Command |
+|---|---|---|
+| [digital](examples/digital/project.json) | Counter, XOR and synchronous capture | `python3 -m jem run examples/digital --clock clk --edges 4` |
+| [mixed](examples/mixed/project.json) | Two clocks, imported Verilog, native C task and Python environment | `python3 -m jem run examples/mixed --clock fabric_clk --edges 10 --trust` |
+| [physical](examples/physical/project.json) | Clocked real integrator, gain and ideal ADC | `python3 -m jem run examples/physical --clock sample --edges 4` |
+| [dynamics](examples/dynamics/project.json) | Imported Python scalar recurrence | `python3 -m jem run examples/dynamics --clock sample --edges 1000 --trust` |
+| [mmio](examples/mmio/project.json) | Timed native C register writes, readback and flag acknowledgement | `python3 -m jem run examples/mmio --duration 150ns --trust --transactions` |
+
+You can serve any of these projects. Work on a clone when editing a distributed example.
+
+## Memory-mapped registers
+
+A memory map assigns integer addresses to hardware signals or writable register blocks. A **bus transaction** is one timed read or write request. A processor task submits the request, yields, and receives status/data when it next runs after completion. A bus in this prototype is a named, ordered address space with an explicit transaction latency, not a physical AXI or Avalon signal-level model.
+
+In the [MMIO example](examples/mmio/project.json), the processor clock is 24 ns and the FPGA clock is 10 ns. The first write completes at 30 ns, exactly on an FPGA rising edge. Both the mapped value and the FPGA capture register become 42 at that time. By 150 ns the processor output is 42, the flag register is 12, and the task has halted.
+
+```sh
+python3 -m jem run examples/mmio --duration 150ns --trust --transactions --probe control --probe latched
+python3 -m jem registers examples/mmio --duration 150ns --trust
+python3 -m jem header examples/mmio control_bus
+PYTHONPATH=. python3 examples/mmio/experiments/smoke.py
+```
+
+### Define a map
+
+```sh
+python3 -m jem new registers --profile small
+python3 -m jem add registers mmio_register config --param width=32 --param initial=0
+python3 -m jem bus registers io --latency 20ns
+python3 -m jem map registers io 0x1000 config --access rw
+python3 -m jem header registers io
+python3 -m jem transact registers io write 0x1000 --value 123
+```
+
+The operation returns status 0, advances time by 20 ns and reports the updated register. CLI transactions start a new simulation for each command; use Python or the browser service for successive transactions in one run.
+
+Supported permissions:
+
+| Access | Meaning |
+|---|---|
+| `rw` | Read/write |
+| `ro` | Read an existing unsigned graph signal |
+| `wo` | Write only |
+| `w1c` | Writing one clears the corresponding bit |
+| `rc` | Read returns previous value and clears it |
+
+32-bit aligned address spaces, 1–32-bit register values, reset values, duplicate-address detection, timed completion, access errors, and stable FIFO arbitration are implemented. Writes truncate to register width. Hardware status is read by mapping a graph signal as `ro`; writable mappings require `mmio_register`. Multiple writable aliases are forbidden. Address errors return explicit status values rather than crashing the model. An ideal inspector does not trigger read side effects.
+
+### Program the virtual processor
+
+Import C as a `processor_mmio` block and set its `bus` parameter. Connect an independent clock to its `clk` input; ordinary `a` and `b` inputs are optional. A compiler-provided header [jem.h](jem/include/jem.h) declares the stable task calling convention. Generate the address constants from JSON with `jem header`. The example uses the generated [control_bus_regs.h](examples/mmio/src/processor/control_bus_regs.h).
+
+```c
+#include "jem.h"
+#include "io_regs.h"
+
+void jem_task(const JemTaskInput *in, JemTaskOutput *out) {
+    if (in->status != JEM_OK) {
+        out->operation = JEM_HALT;
+        return;
+    }
+    switch (in->state) {
+    case 0:
+        out->operation = JEM_WRITE;
+        out->address = JEM_IO_CONFIG_ADDR;
+        out->value = 123;
+        out->state = 1;
+        break;
+    case 1:
+        out->operation = JEM_READ;
+        out->address = JEM_IO_CONFIG_ADDR;
+        out->state = 2;
+        break;
+    default:
+        out->output = in->data;
+        out->operation = JEM_HALT;
+    }
+}
+```
+
+Save this as a real `.c` file. Use `JEM_IDLE` to yield for one processor edge, `JEM_WAIT` with `delay_ps` to delay dispatch, and `JEM_HALT` to stop the task. The input's state is the previously committed private 64-bit state. Transaction responses carry status and data; the output field also drives a normal typed graph port. The execution model is cooperative native host C at modeled clock intervals. It does not execute ARM binaries, model instruction timing, or allow host pointer dereferences into virtual memory.
+
+### Python access
 
 ```python
 from jem import Project
 
-p = Project.new("experiment.json", profile="medium")
-p.add("clock", "clk", period="10ns")
-p.add("counter", "count", width=8)
-p.connect("clk.out", "count.clk")
-p.save()
-
-with p.build() as sim:
-    sim.step("clk", 4)
-    assert sim.peek("count") == 4
-    trace = sim.run("20ns", probes=["count"])
-    print(sim.state())
-    assert sim.peek("count") == 6
+p = Project.load("examples/mmio")
+with p.build(trust=True) as sim:
+    sim.run("29ns", probes=["control"])
+    assert sim.peek("control") == 0
+    sim.run("1ns")
+    assert sim.peek("latched") == 42
+    print(sim.registers())
+    print(sim.transactions())
+    response = sim.transact("control_bus", "read", 0x1000)
+    assert response["data"] == 42
 ```
 
-A block exposes `ID.out`. Input ports are `a`, `b` and/or `clk`, as listed by `catalog`. Python can call `add_device`, `retarget`, `add`, `edit`, `connect`, `disconnect`, `remove`, `check`, `save`, `load`, `build`, `run`, `step`, `peek` and `set`. The current runtime permits `set` on constants. Changes to structural parameters need a rebuild.
+The processor and debugger use the same ordered bus. A completion is applied before any coincident FPGA sampling edge; simultaneous task dispatches enqueue in stable instance-ID order. This is a deterministic transaction-level abstraction; byte enables, atomic multiword commits, interrupts, hardware-updated writable fields and real bus protocols are planned.
 
-## Included examples
+## GUI and CLI
 
-Run from the repository root.
+The local browser editor exposes System, Processor, FPGA and Environment views of the same saved graph. Add and drag components, connect an output to an input, edit parameters, select devices and configure budgets. Select an imported component and use Edit source file to write its actual native source file. The inspector supports JSON memory-map editing and side-effect-free register inspection. Save, validate, run, step and plot traces. A stale project or file edit is rejected rather than silently replacing external changes.
 
-| Project | Purpose | Command |
-|---|---|---|
-| [digital.json](examples/digital.json) | Clock, counter, XOR and capture register | `python3 -m jem run examples/digital.json --clock clk --edges 4` |
-| [mixed.json](examples/mixed.json) | Two clock sources, actual imported Verilog, native C processor task, Python environment and capture register | `python3 -m jem run examples/mixed.json --clock fabric_clk --edges 10 --trust` |
-| [physical.json](examples/physical.json) | Real-valued source, clocked Euler integrator, gain and ideal quantizer | `python3 -m jem run examples/physical.json --clock sample --edges 4` |
-| [dynamics.json](examples/dynamics.json) | Imported Python scalar state recurrence | `python3 -m jem run examples/dynamics.json --clock sample --edges 1000 --trust` |
+The browser edits the project folder chosen at launch. Structural saves reset the running simulation. The CLI and Python API cover the same flat graph and can operate without the browser.
 
-Serve any example to inspect it graphically, e.g. `python3 -m jem serve examples/mixed.json`. Enable the reviewed-imports checkbox before executing the mixed or dynamics examples through the browser. Work on copies if you want to modify the distributed example files.
-
-## Bringing your own code
-
-Imports require **trusted local source code**. Validation of a graph does not execute imported C/Python. Run with `--trust`, `build(trust=True)` or the browser checkbox only after reviewing the source. Native code and Python run with the simulator process's permissions. They are not sandboxed. A runaway plugin can hang or crash a simulation; stop the process if necessary. File names must be relative to the project directory and resolve inside it.
-
-Each import currently has two value inputs and one output. Bind unused inputs to constants.
-
-### Digital Python
-
-Use the `python` block (combinational). Write a pure function that returns an unsigned integer. The callback can be evaluated more than once at a timestamp.
-
-```python
-def evaluate(a, b, time_ps, old, param):
-    return a ^ b
+```sh
+python3 -m jem --help
+python3 -m jem catalog
+python3 -m jem new counter --profile medium
+python3 -m jem add counter clock clk --param period=10ns
+python3 -m jem add counter counter count --param width=8
+python3 -m jem connect counter clk.out count.clk
+python3 -m jem check counter
+python3 -m jem run counter --duration 100ns --probe count --csv count.csv
+python3 -m jem edit counter count --param increment=2
+python3 -m jem device counter fpga1 large
+python3 -m jem retarget counter fpga0 small
+python3 -m jem resources counter --policy strict
 ```
 
-Select the desired unsigned bit width and provide `source` in the block parameters. Outputs truncate to the selected width.
+Use `disconnect PROJECT DESTINATION` and `remove PROJECT ID` to edit connection topology. Commands emit JSON and return nonzero on error.
 
-### Native C and processor tasks
+## Import your own sources
 
-Use `c` for a pure combinational operation or `processor` for a clocked task. Put the file next to the project or in a subdirectory and set `source` to its relative path. The native C11 entry point is:
-
-```c
-#include <stdint.h>
-uint64_t jem_evaluate(uint64_t a, uint64_t b, uint64_t time_ps,
-                      uint64_t old, uint64_t param) {
-    return a + param;
-}
+```sh
+python3 -m jem import counter verilog transform path/to/transform.v --param width=8
 ```
 
-`processor` calls this function on its independent clock's rising edge and commits the returned value simultaneously with other clocked registers at that timestamp. The `old` argument is the previous output. The task's output can feed a fabric register; fabric outputs can feed task inputs. This is native host execution at modeled task intervals. There is no ARM binary instruction execution or full memory-mapped bus yet.
+This copies a source to `counter/src/fpga/transform.v` and binds it to a block. Likewise, `processor_mmio` imports a `.c` file into `src/processor`, and `python_state` imports a `.py` file into `src/environment`. You can also manually place a source file in the directory and set a block's relative `source` parameter. Connect required ports before validating.
 
-### Real-valued Python/C and discrete state
+### Source behavior and trust boundary
 
-`python_real` and `c_real` evaluate real-valued algebraic functions. `python_state` and `c_state` update a scalar real state at a clock edge. In Python use the same entry point signature as above but accept and return floating-point values for `a`, `b`, `old` and `param`. For C use:
+- `python` / `c`: combinational unsigned behavior with entry point `evaluate` / `jem_evaluate(a,b,time_ps,old,param)`. C uses five `uint64_t` arguments and returns `uint64_t`.
+- `processor`: the same C entry point, called at its clock edge for simple tasks without bus access.
+- `python_real` / `c_real`: pure algebraic real-valued behavior. C entry point `double jem_evaluate_real(double a,double b,uint64_t time_ps,double old,double param)`.
+- `python_state` / `c_state`: real-valued next-state callback with the same signature, invoked on a clock edge. Set the period and any numerical step coefficient consistently.
+- `processor_mmio`: task ABI described above.
 
-```c
-#include <stdint.h>
-double jem_evaluate_real(double a, double b, uint64_t time_ps,
-                         double old, double param) {
-    return old + param * (a - b * old);
-}
-```
-
-For state models, the callback computes the next state using the previous state and sampled inputs. Set `param` to the time step or other coefficient as appropriate. Use a clock period matching the recurrence. A general ODE solver and vector-valued state API are future extensions. The built-in `integrator` uses an Euler update over one configured period at each rising edge.
+Execute only reviewed code. Validation and source inspection do not import arbitrary user code. C and Python imports require `--trust`, `build(trust=True)`, or the browser trust checkbox. Native and Python code are not sandboxed; a buggy or malicious callback can crash, stall or affect the host process. Combinational callbacks must be pure and may run repeatedly at the same timestamp.
 
 ### Restricted Verilog
 
-The `verilog` block accepts a source file in the following exact structural subset and lowers it to the matching native arithmetic/logic operation. Set `width=8` for this example.
+Combinational block:
 
 ```verilog
 module transform(input [7:0] a, input [7:0] b, output [7:0] y);
@@ -152,36 +208,31 @@ module transform(input [7:0] a, input [7:0] b, output [7:0] y);
 endmodule
 ```
 
-The supported operators are `+`, `^`, `&`, `|` and `*` between the two unsigned inputs of identical explicit width. Other Verilog syntax is rejected with a diagnostic. Registers and counters are available as native graph blocks. General expressions, sequential HDL, hierarchy and export remain planned.
+Clocked block (`verilog_seq`):
 
-## Execution and device model
+```verilog
+module registered_sum(input clk, input [7:0] a, input [7:0] b, output reg [7:0] y);
+    always @(posedge clk) y <= a + b;
+endmodule
+```
 
-- The C kernel advances one global integer picosecond time, with independent clock sources and explicit first edges. Integer periods of at least 2 ps are supported. Clock duty cycle is approximately 50%; noninteger periods are not supported in v0.1.
-- Coincident rising edges sample old register state and commit new state together. Combinational networks are evaluated in dependency order, and cycles or multiple writers are rejected.
-- Unsigned hardware quantities have widths of 1–64 bits. Real signals are binary64 values; use explicit ADC/DAC blocks to connect the two. Converters are ideal algebraic models in this version. Enclose them in clocked logic when modeling hold/latency yourself.
-- Connections reject incompatible widths or types. Cross-domain dependencies feeding a clocked block are rejected unless the receiving block explicitly sets `allow_async=true`. This opt-in models a raw sampled crossing only. It is not a metastability, handshake or asynchronous FIFO model.
-- Built-in profiles (small, medium, large, unconstrained) are deliberately hypothetical. Each device has saved logic/register/DSP budgets. Estimated usage depends on width and operator kind. Strict enforces known capacity, advisory warns, and unconstrained ignores limits. These estimates cannot certify real-device fit or timing closure. Physical memory, I/O budgets and accurate DSP mapping are future work.
-- Batch runs have a default 100,000-event safety limit, browser runs 20,000. Large designs and per-edge traces will consume host memory. This initial scheduler has a linear scan over active clock nodes and no performance claims.
+Both support unsigned equal-width vectors, the five operators `+`, `^`, `&`, `|`, `*`, fixed port names and explicit widths. These are concrete supported subsets, not a full HDL parser. Unsupported syntax fails. Reset-capable counters/registers and enable-controlled registers are native blocks. General expressions, module hierarchy and bitstream generation remain outside the current implementation.
 
-## Design status
+## Simulation limitations
 
-This is the first executable milestone plus a limited browser UI, native task and model imports, a small Verilog front end, and profile checks. The complete architecture, roadmap and acceptance requirements remain in [SPEC.md](SPEC.md).
+- Time uses integer picoseconds. Independent clock periods are at least 2 ps; fractional periods and jitter remain planned.
+- Coincident rising edges sample old register state and commit together. Combinational cycles, incorrect widths and incompatible types are rejected. Raw cross-clock sampling requires an explicit `allow_async=true` on the receiving block and does not model metastability.
+- Digital values are unsigned, 1–64 bits. Real signals are binary64. Built-in ADC/DAC conversions are ideal algebraic conversions; the integrator is fixed-step Euler. More general solvers, vector state and physical delays need further work.
+- Device profiles are synthetic logic/register/DSP budgets. Actual FPGA placement, routing, timing and fit are not certified.
+- The graph is flat and the editor has workspace filters. Reusable hierarchical blocks, real memory/streaming IP, boot/reset controllers, interrupts, snapshots/replay and detailed instruments remain on the roadmap. Projects already reserve folders for these parts.
+- A run is bounded by a host event limit. Large traces and lots of Python callbacks may be slow. No performance claims are made.
 
-| Implemented and exercised | Still planned |
-|---|---|
-| Native scheduler, simultaneous updates, independent integer-period clocks | Fractional periods, jitter, independent reset sequencing, efficient event queue |
-| Typed flat graph with workspaces, JSON persistence, CLI and browser service | Hierarchical subgraphs, reusable boards, richer visual editor, full command parity, terminal UI |
-| Native digital and real C/Python callbacks with scalar state | Timed register bus, address maps, interrupts, actual ARM emulation |
-| Small Verilog combinational subset | More complete restricted Verilog parsing and eventual HDL export |
-| Capacity estimates, built-in arithmetic, counters, registers and converters | Realistic IP resource profiles, FIFOs, memory, throughput scheduling |
-| Run/step, constant writes, traces, CSV, basic plots | Triggered instruments, spectrum and logic analyzers, snapshot/replay, full numerical verification |
-
-### Tests
+## Tests
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
 
-The tests exercise independent and coincident clocks, wraparound, typed wiring, budget policies, source imports, real-state models, CSV and browser HTTP operations including save/revision checks and run/step. The browser JavaScript also passes a syntax check. Full rendered browser interaction could not be tested in the initial development environment because a working Chromium binary was unavailable.
+Tests check the core clock and graph behavior, file-backed project cloning, native C and Python imports, real state evolution, MMIO ordering/latency/permissions, generated header use, sequential HDL, synchronous reset, and browser service editing/inspection. The browser JS passes syntax checks; full rendered interaction has not been verified because a working Chromium binary was unavailable in the development environment.
 
-See the [acceptance tests](SPEC.md#11-acceptance-tests) for the larger release. Passing the initial regression suite does not establish completion of all specification milestones.
+[Full design and acceptance requirements](SPEC.md) · [Implementation map and next interfaces](IMPLEMENTATION.md)
