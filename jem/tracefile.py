@@ -5,11 +5,13 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import struct
 import tempfile
 
 from .execution import Execution, ExecutionLimit, Probes, TRACE_CELLS
 from .project import MAX_TIME, ValidationError, ticks
+from .repro import digest, trace_identity
 from .signals import split
 
 MAGIC=b"JEMTRC1\n"
@@ -28,6 +30,65 @@ def _json(obj):
 
 def is_trace(path):
     with open(path,"rb") as f:return f.read(len(MAGIC))==MAGIC
+
+def _valid_hash(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+def _source_summary(identity):
+    """Keep per-file inventories in the header, not in every page or TCP response."""
+    if not isinstance(identity, dict) or not isinstance(identity.get("project"), dict):
+        return None
+    project = identity["project"]
+    files, revision = project.get("authored_files"), project.get("revision")
+    if type(revision) is not int or revision < 0 or not isinstance(files, dict):
+        return None
+    if not isinstance(identity.get("version"), str) or not identity["version"]:
+        return None
+    graph = project.get("project_sha256")
+    if not _valid_hash(graph) or not _valid_hash(identity.get("engine_sha256")):
+        return None
+    if not all(map(_valid_hash, files.values())):
+        return None
+    summary = {"project_sha256": graph, "revision": revision, "authored_files_sha256": digest(files),
+               "version": identity["version"], "engine_sha256": identity["engine_sha256"]}
+    # Older captures have only an authored project and file inventory.
+    if not any(k in project for k in ("executable_identity", "executable_sha256", "executable_files")):
+        return summary
+    executable = project.get("executable_sha256")
+    inputs = project.get("executable_files")
+    if not _valid_hash(executable) or not isinstance(inputs, dict) or not all(map(_valid_hash, inputs.values())):
+        return None
+    if project.get("executable_identity") != digest({"executable_sha256": executable, "executable_files": inputs}):
+        return None
+    return {**summary, "executable_identity": project["executable_identity"],
+            "executable_sha256": executable, "executable_files_sha256": digest(inputs)}
+
+def source_check(capture, analysis=None, *, pair=False):
+    """Compare source metadata independently of any numerical pass/fail result."""
+    a, b = _source_summary(capture), _source_summary(analysis)
+    report = {"expected": a, "observed": b} if pair else {"capture": a, "analysis": b}
+    differences = []
+    if a is None or (b is None and (pair or analysis is not None)):
+        status = "unknown"
+        report["warning"] = "Trace source unknown. The capture lacks a complete project identity."
+    elif b is None:
+        status = "unpaired"
+    else:
+        # Positions, layout files and revision can differ without changing the model.
+        authored = ("project_sha256", "authored_files_sha256")
+        report["authoring_match"] = all(a[k] == b[k] for k in authored)
+        if "executable_identity" in a and "executable_identity" in b:
+            report["basis"] = "executable"
+            keys = ("executable_sha256", "executable_files_sha256")
+        else:
+            report["basis"] = "authoring"
+            keys = authored
+        differences = [key for key in (*keys, "version", "engine_sha256") if a[key] != b[key]]
+        status = "mismatch" if differences else "match"
+        if differences:
+            what = "the two captures" if pair else "the capture and the current project"
+            report["warning"] = f"Trace source mismatch between {what}. Check the source details before using these results."
+    return {**report, "status": status, "differences": differences}
 
 def _fields(sim,probes):
     names=list(dict.fromkeys(probes))
@@ -255,7 +316,7 @@ class TraceReader:
         if bucket is not None:out.append(bucket)
         return {"samples":count,"offset":offset,"bins":out,"method":"row-count min/max envelope; not a uniformly sampled waveform"}
 
-def measure_file(path,config,offset=0,count=None,allow_partial=False,start=None,end=None):
+def measure_file(path,config,offset=0,count=None,allow_partial=False,start=None,end=None,*,analysis_identity=None):
     from .online import measure
     from .measurement import prepare
     b,_,decode=prepare(config)
@@ -265,7 +326,9 @@ def measure_file(path,config,offset=0,count=None,allow_partial=False,start=None,
             if name not in fields:raise ValidationError(f"Unknown trace binding {name}")
             if k in decode and (fields[name]["type"]!="uint" or fields[name]["width"]!=decode[k]["width"]):raise ValidationError(f"Decode width/type mismatch for {k}")
         if start is not None or end is not None:offset,count=r.time_span(start,end)
-        return measure(config,r.rows(offset,count,list(dict.fromkeys(b.values()))))
+        result=measure(config,r.rows(offset,count,list(dict.fromkeys(b.values()))))
+        result["trace_source"]=source_check(r.header.get("identity"),analysis_identity)
+        return result
 
 def compare_files(expected,observed,*,atol=1e-9,rtol=1e-9,signals=None,allow_partial=False):
     from .online import Stats
@@ -288,6 +351,7 @@ def compare_files(expected,observed,*,atol=1e-9,rtol=1e-9,signals=None,allow_par
                     failed+=1
                     if len(failures)<32:failures.append({"signal":n,"time_ps":t,"expected":x[n],"observed":y[n],"absolute_error":err,"tolerance":limit})
         return {"passed":not failed,"samples":a.count,"comparisons":a.count*len(names),"failed":failed,"failures":failures,
+                "trace_source":source_check(a.header.get("identity"),b.header.get("identity"),pair=True),
                 "omitted_failures":failed-len(failures),"metrics":{n:{"max_abs_error":v.maximum,"rms_error":v.result()["rms"]} for n,v in stats.items()}}
 
 def import_csv(source,destination,fields,*,max_bytes=DEFAULT_BYTES,overwrite=False):
@@ -338,19 +402,22 @@ def import_csv(source,destination,fields,*,max_bytes=DEFAULT_BYTES,overwrite=Fal
         if os.path.exists(tmp):os.unlink(tmp)
     return {"path":str(destination.resolve()),"samples":n,"bytes":destination.stat().st_size,"sha256":footer["sha256"]}
 
-def plot_file(path,config,offset=0,count=None,allow_partial=False,start=None,end=None):
+def plot_file(path,config,offset=0,count=None,allow_partial=False,start=None,end=None,*,analysis_identity=None,return_rows=False):
     from .analysis import bindings,evaluate
-    names=list(dict.fromkeys(bindings(config).values()))
+    b=bindings(config)
+    names=list(dict.fromkeys(b.values()))
     with TraceReader(path,allow_partial) as r:
         offset,n=r.time_span(start,end) if start is not None or end is not None else r.span(offset,count)
         if not n:raise ValidationError("Empty trace window")
         from .measurement import validate_decode
-        b=bindings(config);decode=validate_decode(config,b);fields={f["name"]:f for f in r.header["signals"]}
+        decode=validate_decode(config,b);fields={f["name"]:f for f in r.header["signals"]}
         for k,fmt in decode.items():
             f=fields.get(b[k],{})
             if f.get("type")!="uint" or f.get("width")!=fmt["width"]:raise ValidationError(f"Decode width/type mismatch for {k}")
-        page=r.page(offset,n,names)
-        return evaluate(config,page["rows"])
+        rows=r.page(offset,n,names)["rows"]
+        result=evaluate(config,rows)
+        result["trace_source"]=source_check(r.header.get("identity"),analysis_identity)
+        return (rows,result) if return_rows else result
 
 def session_path(project,name):
     from .project import INDEX
@@ -367,6 +434,11 @@ def session_stream(project,sim,args):
                       max_samples=args.get("max_samples",MAX_SAMPLES),max_bytes=args.get("max_bytes",DEFAULT_BYTES),
                       history_limit=args.get("history_limit"),engine=args.get("engine","auto"),overwrite=args.get("overwrite",False))
 
+def session_analysis(project,sim,result):
+    """A saved project can change while the session retains data from its old build."""
+    result["trace_source"]=source_check(sim.identity,trace_identity(project))
+    return result
+
 def session_read(project,action,args):
     if action=="trace_list":
         root=session_path(project,"placeholder").parent
@@ -374,13 +446,19 @@ def session_read(project,action,args):
     path=session_path(project,args["name"]);partial=args.get("allow_partial",False)
     offset=args.get("offset",0);count=args.get("count");signals=args.get("signals");start=args.get("start");end=args.get("end")
     if (start is not None or end is not None) and (offset!=0 or count is not None):raise ValidationError("Choose row window or absolute time window")
-    if action=="trace_measure":return measure_file(path,args["definition"],offset,count,partial,start,end)
-    if action=="trace_plot":return plot_file(path,args["definition"],offset,count,partial,start,end)
+    current=trace_identity(project)
+    if action=="trace_measure":return measure_file(path,args["definition"],offset,count,partial,start,end,analysis_identity=current)
+    if action=="trace_plot":return plot_file(path,args["definition"],offset,count,partial,start,end,analysis_identity=current)
     with TraceReader(path,partial) as r:
-        if action=="trace_info":return r.info(args.get("verify",False))
-        if start is not None or end is not None:offset,count=r.time_span(start,end)
-        if action=="trace_page":return {"offset":offset,"count":0,"total":r.count,"remaining":r.count-offset,"rows":[]} if count==0 else r.page(offset,100 if count is None else count,signals)
-        if action=="trace_preview":return r.preview(offset,count,signals,args.get("bins",512))
-    raise ValidationError("Unknown trace action")
+        if action=="trace_info":
+            result=r.info(args.get("verify",False))
+        else:
+            if start is not None or end is not None:offset,count=r.time_span(start,end)
+            if action=="trace_page":
+                result={"offset":offset,"count":0,"total":r.count,"remaining":r.count-offset,"rows":[]} if count==0 else r.page(offset,100 if count is None else count,signals)
+            elif action=="trace_preview":result=r.preview(offset,count,signals,args.get("bins",512))
+            else:raise ValidationError("Unknown trace action")
+        result["trace_source"]=source_check(r.header.get("identity"),current)
+        return result
 
 SESSION_ACTIONS=("trace_list","trace_info","trace_page","trace_preview","trace_measure","trace_plot")

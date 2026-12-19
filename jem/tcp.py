@@ -151,6 +151,7 @@ class ControlClient:
 def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
     """Explicit opt-in, single-client-at-a-time loopback control service."""
     from .analysis import acquire,evaluate
+    from .tracefile import SESSION_ACTIONS,session_analysis,session_read,session_stream
     sim=None;trace=[]
     def dispatch(action,args):
         nonlocal sim,trace
@@ -164,11 +165,10 @@ def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
         if action=="reset":
             if sim:sim.close()
             sim=None;trace=[];return {"time_ps":0}
-        if action=="analyze":return evaluate(args["definition"],trace)
+        if action=="analyze":return session_analysis(project,sim,evaluate(args["definition"],trace))
         if action=="measure" and args.get("last_capture"):
             from .measurement import evaluate as measured
-            return measured(args["definition"],trace)
-        from .tracefile import SESSION_ACTIONS,session_read,session_stream
+            return session_analysis(project,sim,measured(args["definition"],trace))
         if action in SESSION_ACTIONS:return session_read(project,action,args)
         if sim is None:sim=project.build(trust=trust)
         if action=="stream":
@@ -183,7 +183,7 @@ def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
             from .measurement import acquire as measured
             trace,result=measured(sim,args["definition"],duration=args.get("duration"),sample_period=args.get("sample_period"),max_events=args.get("max_events",100000))
             result["execution"]=sim.last_run
-            return result
+            return session_analysis(project,sim,result)
         if action=="run":
             trace=sim.run(args.get("duration","100ns"),args.get("probes"),sample_period=args.get("sample_period"),trace=args.get("trace",True),max_events=args.get("max_events",100000),max_samples=args.get("max_samples",10001),profile=args.get("profile_callbacks",False),profile_native=args.get("profile_native",False),engine=args.get("engine","auto"))
             if args.get("compact"):return {"samples":len(trace),"time_ps":sim.time_ps,"execution":sim.last_run,"build":sim.build_report}
@@ -193,7 +193,7 @@ def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
         if action=="transact":return sim.transact(args["bus"],args["op"],args["address"],args.get("value",0))
         if action=="plot":
             trace,result=acquire(sim,args["definition"],args.get("duration"),args.get("sample_period"),args.get("max_events",100000))
-            return {"plot":result,"execution":sim.last_run}
+            return {"plot":session_analysis(project,sim,result),"execution":sim.last_run}
         raise ValidationError("Unknown control action")
     try:
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as server:

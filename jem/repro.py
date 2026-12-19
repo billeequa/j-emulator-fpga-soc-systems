@@ -23,15 +23,18 @@ def canonical(value):
 def digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
-def identity(project,policy=None):
+def trace_identity(project):
+    """Compute the capture identity without compiling or executing project code."""
     from .agent_graph import fingerprint
     from . import __version__
-    from .build import command, compiler_identity
     root=Path(__file__).parent
     sources={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
              for p in sorted(root.rglob("*")) if p.is_file() and p.suffix in (".py",".c",".h")}
-    return {"schema":1,"version":__version__,"project":fingerprint(project),
-            "engine_sha256":digest(sources),"policy":policy or project.data.get("policy","advisory"),
+    return {"version":__version__,"project":fingerprint(project),"engine_sha256":digest(sources)}
+
+def identity(project,policy=None):
+    from .build import command, compiler_identity
+    return {"schema":1,**trace_identity(project),"policy":policy or project.data.get("policy","advisory"),
             "host":{"machine":platform.machine(),"system":platform.system(),"python":platform.python_version(),
                     "byteorder":sys.byteorder,"cc":" ".join(command()),"compiler_sha256":compiler_identity()},
             "time_unit":"ps","real_format":"binary64"}

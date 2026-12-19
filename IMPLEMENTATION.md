@@ -33,6 +33,14 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
 
+## Verification changes since v0.8.6
+
+- Experiment captures compare raw digital words exactly by default. Results
+  expose the effective tolerances for each comparison.
+- Saved-trace analysis reports source differences separately from numeric
+  failures. Browser plots and previews surface warnings. The tests cover
+  saving, editing and removing plots across checkpoint restore and replay.
+
 ## v0.8.6 hardening and acceptance infrastructure
 
 - Formal SPEC.md §11 acceptance suite covering A01–A13 in `tests/test_acceptance_project.py`, `tests/test_acceptance_core.py`, `tests/test_acceptance_processor.py`, and `tests/test_acceptance_loopback.py`, with explicit remaining blockers tracked for v0.9.0–v0.9.3 rather than overstated compliance.

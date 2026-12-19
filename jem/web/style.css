@@ -12,3 +12,5 @@ dialog::backdrop{background:#08111bb0}
 #plotDefinition{width:100%;height:150px;font-family:monospace;resize:vertical}
 #mathPlot{width:100%;height:280px;display:block;background:#10161e}
 #plotMetrics{max-height:160px;overflow:auto;font-size:11px;white-space:pre-wrap}
+#status.warning,.trace-notice{color:#ffce83}
+.trace-notice{margin:8px 0;padding:8px 10px;line-height:1.4;background:#362a1c;border-left:3px solid #ffce83}
