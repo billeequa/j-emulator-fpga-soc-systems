@@ -6,6 +6,7 @@ import secrets
 import hashlib
 import os
 import tempfile
+from . import __version__
 from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, safe_source, catalog_info, subsystem_catalog
 from .sim import Simulation
 from .targets import catalog as target_catalog
@@ -86,7 +87,7 @@ class Workspace:
             if not res.is_relative_to(self.root):return
             rel=self.project_rel(res)
             if rel in found:return
-            try:name=json.loads(res.read_text()).get("name") or res.parent.name
+            try:name=json.loads(res.read_text(encoding="utf-8")).get("name") or res.parent.name
             except (ValueError,OSError):name=res.parent.name
             found[rel]={"path":rel,"name":name,"group":group,"read_only":self.is_readonly(res),"active":res==cur}
         for group in ("workspace","examples"):
@@ -253,7 +254,7 @@ class Workspace:
             if not isinstance(name,str) or not INDEX.fullmatch(name):raise ValidationError("Invalid plot name")
             path=root/(name+".json")
             if path.is_symlink():raise ValidationError("Plot symlinks not supported")
-            if action=="plot_read":return json.loads(path.read_text())
+            if action=="plot_read":return json.loads(path.read_text(encoding="utf-8"))
             self.require_writable()
             from .analysis import bindings
             config=body["definition"];bindings(config)
@@ -467,13 +468,14 @@ def serve(path,port=8765,*,trust=False,open_browser=False,root=None):
             if not self.local(): return self.reply({"ok":False,"error":"Invalid host"},403)
             try:
                 if self.path=="/":
-                    return self.reply((ASSETS/"index.html").read_text().replace("__TOKEN__",token).encode(),mime="text/html; charset=utf-8")
+                    html=(ASSETS/"index.html").read_text(encoding="utf-8").replace("__TOKEN__",token).replace("__VERSION__",__version__)
+                    return self.reply(html.encode("utf-8"),mime="text/html; charset=utf-8")
                 if self.path in ("/app.js","/style.css"):
-                    return self.reply((ASSETS/self.path[1:]).read_bytes(),mime="application/javascript" if self.path.endswith(".js") else "text/css")
+                    return self.reply((ASSETS/self.path[1:]).read_bytes(),mime="application/javascript; charset=utf-8" if self.path.endswith(".js") else "text/css; charset=utf-8")
                 if self.path=="/api/project":
                     p=Project.load(workspace.path)
                     _,_,stale_reason=workspace._sync(p)
-                    return self.reply({"ok":True,"result":{"project":p.data,"project_path":workspace.project_rel(p.path),
+                    return self.reply({"ok":True,"result":{"version":__version__,"project":p.data,"project_path":workspace.project_rel(p.path),
                        "read_only":workspace.is_readonly(p.path),"catalog":catalog_info(),"profiles":PROFILES,
                        "components":subsystem_catalog(p.root),"interfaces":interfaces(p.data["nodes"],p.root),"targets":target_catalog(p.root),
                        "current":workspace.sim.state() if workspace.sim else None,

@@ -3,18 +3,20 @@
 <meta name="jem-token" content="__TOKEN__"><title>J-Emulator</title><link rel="stylesheet" href="/style.css"></head>
 <body>
 <header>
-  <div class="brand"><span class="logo">J</span><div><b>J-Emulator</b><small id="projectName">Loading project</small></div></div>
+  <div class="brand"><span class="logo">J</span><div><div class="brand-row"><b>J-Emulator</b><span id="appVersion" class="ver-badge" title="JEFSS version">v__VERSION__</span></div><small id="projectName">Loading project</small></div></div>
   <div class="toolbar">
     <button id="undo" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
     <button id="redo" title="Redo (Ctrl+Y)" disabled>↷ Redo</button>
     <button id="reload" title="Reload project from disk">Reload</button>
-    <button id="save" title="Save project (Ctrl+S)">Save project</button>
+    <button id="save" title="Save project (Ctrl+S)">Save</button>
     <button id="check">Validate</button>
-    <button id="group">Group blocks</button>
+    <button id="group">Group</button>
     <button id="autoLayout">Auto layout</button>
     <button id="back" hidden>Back to project</button>
-    <button class="primary" id="run">▶ Run</button>
+    <label class="trust-pill" title="Allow executing reviewed C, Python, and TCP models in this project"><input type="checkbox" id="trust" checked><span>Trust code</span></label>
+    <button class="primary run-btn" id="run" title="Run simulation"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><polygon points="2,1 11,6 2,11" fill="currentColor"/></svg><span>Run</span></button>
     <button id="reset">Reset</button>
+    <button id="prefsBtn" title="Color themes and editor preferences">Preferences</button>
   </div>
 </header>
 <div id="readonlyBanner" class="ro-banner" hidden>
@@ -53,10 +55,19 @@
   <main>
     <nav id="tabs" aria-label="Workspace"></nav>
     <div class="stage">
-      <section class="canvasWrap">
-        <div class="canvasInfo"><b id="viewTitle">System</b><label>Bit range for next pin <input id="bitRange" placeholder="7..4 or 0" size="10"></label><span>Drag blocks · select an output, then an input · Del removes selected</span></div>
-        <div id="canvas"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
-        <div class="zoom"><button id="minus" aria-label="Zoom out">−</button><span id="zoom">100%</span><button id="plus" aria-label="Zoom in">+</button></div>
+      <section class="canvasArea">
+        <div class="canvasInfo"><b id="viewTitle">System</b><label>Bit range <input id="bitRange" placeholder="7..4 or 0" size="10"></label><span>Drag blocks · click output then input · Ctrl+Scroll zooms canvas</span></div>
+        <div class="canvasWrap" id="canvasWrap">
+          <div id="canvasSizer">
+            <div id="canvas"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
+          </div>
+        </div>
+        <div class="zoom" aria-label="Canvas zoom controls">
+          <button id="minus" aria-label="Zoom out" title="Zoom out (Ctrl+Scroll down)">−</button>
+          <button id="zoom" title="Reset zoom to 100%">100%</button>
+          <button id="plus" aria-label="Zoom in" title="Zoom in (Ctrl+Scroll up)">+</button>
+          <button id="zoomFit" title="Fit schematic to window">Fit</button>
+        </div>
       </section>
       <section class="drawer" id="fileDrawer" hidden aria-label="File editor drawer">
         <div class="drawer-head">
@@ -77,8 +88,17 @@
         <div><h2>Signal explorer</h2><small id="simtime">Virtual time · 0 ps</small></div>
         <div class="runsettings"><label>Duration <input id="duration" value="100ns"></label><label>Sample interval <input id="samplePeriod" placeholder="Every event"></label><label>Clock <select id="clock"></select></label><button id="step">Step edge</button></div>
       </div>
-      <div id="signals"></div>
-      <canvas id="plot" height="150"></canvas>
+      <div class="signalLayout">
+        <div class="signalPanel">
+          <div class="signalControls">
+            <input id="signalFilter" placeholder="Filter signals…" aria-label="Filter signals">
+            <button id="sigAll" title="Select visible signals">All</button>
+            <button id="sigNone" title="Clear selected signals">None</button>
+          </div>
+          <div id="signals" role="list" aria-label="Alphabetized signal list"></div>
+        </div>
+        <canvas id="plot" height="150"></canvas>
+      </div>
       <details id="debugger"><summary>Debug and reproduce</summary>
         <div class="instrument-controls"><label>Signal <input id="debugSignal" placeholder="count"></label><label>Condition <select id="debugOp"><option>eq</option><option>ne</option><option>lt</option><option>le</option><option>gt</option><option>ge</option><option>rising</option><option>falling</option><option>change</option></select></label><label>Value <input id="debugValue" value="1"></label><button id="debugUntil">Run until</button><button id="debugInspect">Inspect state</button></div>
         <div class="instrument-controls"><label>Run file name <input id="debugName" value="checkpoint"></label><button id="debugSave">Checkpoint</button><button id="debugRestore">Restore</button><button id="recordStart">Start recording (reset)</button><button id="recordSave">Save recording</button><button id="manifestSave">Save manifest</button></div>
@@ -103,7 +123,6 @@
       <div id="devices"></div>
       <button id="newDevice">+ FPGA device</button>
       <div id="busPanel"></div>
-      <label><input type="checkbox" id="trust"> Execute reviewed C/Python imports</label>
     </section>
   </aside>
 </div>

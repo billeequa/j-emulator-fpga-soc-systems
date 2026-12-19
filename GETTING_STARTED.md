@@ -55,20 +55,21 @@ Here is what every area on the screen does:
 
 ```text
 +-------------------------------------------------------------------------+
-| Header: Project Name | Undo Redo Reload Save Validate Group Auto | Run  |
+| Header: J-Emulator [v0.8.8] | Undo Redo Reload Save Validate Group Auto |
+|         [x] Trust code | [>] Run | Reset | Preferences                  |
 +-------------------------------------------------------------------------+
 | [Read-only banner when viewing examples/ -> "Clone to workspace"]       |
 +---------------+-------------------------------------+-------------------+
 | LEFT SIDEBAR  | CENTER: View Tabs (System/FPGA/...) | RIGHT SIDEBAR     |
 | [Explorer |   | +-----------------------+---------+ | - Inspector       |
-|  Blocks]      | |                       | DRAWER  | |   (node params,   |
-| - Projects    | |   Schematic Canvas    | EDITOR  | |    wires, open    |
-|   - Workspace | |   (drag blocks,       | (.v/.c/ | |    source)        |
-|   - Examples  | |    click pins to      |  .py/   | | - Devices         |
-| - Files       | |    connect wires)     |  .json) | |   (FPGA budgets)  |
-|   (+ File)    | +-----------------------+---------+ | - Memory Maps     |
-|               | BOTTOM: Signal Explorer             | - [ ] Trust box   |
-|               | - Live waveform plot & Step/Run     |                   |
+|  Blocks]      | |   Schematic Canvas    | DRAWER  | |   (node params,   |
+| - Projects    | |   (2D scrollbars,     | EDITOR  | |    wires, open    |
+|   - Workspace | |    Ctrl+Scroll zoom,  | (.v/.c/ | |    source)        |
+|   - Examples  | |    pinned -/+/Fit)    |  .py/   | | - Devices         |
+| - Files       | +-----------------------+---------+ |   (FPGA budgets)  |
+|   (+ File)    | BOTTOM: Signal Explorer             | - Memory Maps     |
+|               | - Compact scrollable signal list +  |                   |
+|               |   live waveform plot & Step/Run     |                   |
 |               | - Debug & reproduce (breakpoints)   |                   |
 |               | - Mathematical instruments (FFT/etc)|                   |
 +---------------+-------------------------------------+-------------------+
@@ -85,7 +86,7 @@ Here is what every area on the screen does:
     - Click any file to open it in the **Drawer Editor**.
     - Click **`+ File`** to create a new Verilog, C, Python, or JSON file (comes with starter boilerplate!).
 - **`Blocks` tab:**
-  - Type in **Find a block…** to search over 80 built-in blocks, then click a block to add it to the canvas.
+  - Browse over 80 built-in blocks organized into collapsible functional categories (alphabetized inside each category), or type in **Find a block…** to filter instantly. Click a block to add it to the canvas.
 
 ### B. Center Schematic Canvas
 - **Filter tabs (`System`, `FPGA`, `Processor`, `Environment`):** Filter the view to one domain, or stay on `System` to see everything connected together.
@@ -94,8 +95,9 @@ Here is what every area on the screen does:
 - **Connect wires:**
   1. Click an **output pin** (green circle on the right side of a block) — it highlights blue.
   2. Click an **input pin** (circle on the left side of another block).
-  3. *(Optional)* To wire a specific slice of bits (e.g., bits 7 down to 4, or bit 0), type `7..4` or `0` into **`Bit range for next pin`** before clicking the pin.
-- **Zoom:** Use the `-` / `+` buttons in the bottom-left of the canvas.
+  3. *(Optional)* To wire a specific slice of bits (e.g., bits 7 down to 4, or bit 0), type `7..4` or `0` into **`Bit range`** before clicking the pin.
+- **Scroll & Zoom:** Pan in both directions with the horizontal and vertical scrollbars. Hold **`Ctrl+Scroll`** over the canvas to zoom smoothly around the cursor (without zooming the rest of the browser), or use the pinned **`−` / `100%` / `+` / `Fit`** controls in the bottom-right corner of the canvas.
+- **Preferences & Themes:** Click **`Preferences`** in the top ribbon to switch between 6 color themes (*Midnight Slate*, *Obsidian Dark*, *Nordic Frost*, *Solarized Dark*, *CAD Blueprint*, and *Paper Light*), choose curved or orthogonal (`90°`) wires, toggle the canvas dot grid, or change the default **Trust code** setting.
 
 ### C. Side-by-Side Drawer Editor
 - Opens on the right side of the canvas whenever you click a file in the **Files** tree or click **`Open source in drawer`** on a block in the Inspector.
@@ -103,7 +105,7 @@ Here is what every area on the screen does:
 - Press **`Tab`** to insert 2 spaces, **`Ctrl+S`** to save the file, and **`Esc`** to close.
 - When you save a code file that affects simulation behavior (like `.v`, `.c`, or `.py`), JEFSS automatically invalidates the old compiled simulation so you never accidentally run stale code.
 
-### D. Right Sidebar (`Inspector`, `Devices`, `Memory Maps`, `Trust`)
+### D. Right Sidebar (`Inspector`, `Devices`, `Memory Maps`) & Top-Bar `Trust code`
 - **Inspector:** Click any block on the canvas to:
   - Edit its **Parameters (JSON)** and click **`Apply parameters`**.
   - Click **`IP parameter reference`** to see all valid parameter names, types, ports, and notes for that block type without reading any docs!
@@ -111,14 +113,14 @@ Here is what every area on the screen does:
   - For a `subsystem` block, click **`Open subsystem diagram`** to step inside and edit its internal circuit (click **`Back to project`** in the top bar when done).
 - **Devices:** Pick an FPGA target profile (`unconstrained`, `small`, `medium`, `large`, or real device profiles like `cyclone-v-sx-c6` / `artix7-xc7a35t`) and click **`Validate`** in the top bar to see estimated logic, registers, DSPs, RAM blocks, and clock domains.
 - **Memory Maps:** Shows bus addresses mapped to FPGA registers (e.g., `0x1000 -> control`). Click **`Inspect registers`** to see live register values and bus transaction history.
-- **`Execute reviewed C/Python imports` (Trust checkbox):**  
-  For safety, JEFSS refuses to run imported `.c` or `.py` files until you check this box. If an example uses C or Python (like `mmio`, `mixed`, `dynamics`, `control_loop`), check **Trust** before clicking **Run**!
+- **`Trust code` toggle (top toolbar):**  
+  Enabled by default in the browser UI (configurable in **Preferences**) so reviewed `.c`, `.py`, and TCP models (such as `mmio`, `mixed`, `dynamics`, `control_loop`) run immediately when you click **Run**. Uncheck it whenever you want to inspect an untrusted project without executing imported code.
 
 ### E. Bottom Panel (`Signal Explorer`, `Debug`, `Mathematical Instruments`)
 - **Signal Explorer:**
   - Set **`Duration`** (e.g., `100ns`, `10us`, `1ms`), optional **`Sample interval`** (leave blank to record every event), and pick a **`Clock`** for single-stepping.
-  - Click **`▶ Run`** to advance by `Duration`, or **`Step edge`** to advance one rising edge of the chosen clock.
-  - Check signal boxes to draw them on the live waveform plot.
+  - Click **`Run`** (play triangle) to advance by `Duration`, or **`Step edge`** to advance one rising edge of the chosen clock.
+  - Use the compact, scrollable, alphabetized signal list on the left (with instant search filter and **`All`** / **`None`** buttons) to choose which signals to plot on the waveform canvas.
 - **Debug and reproduce** *(click to expand)*:
   - **`Run until`**: Run until a condition triggers (e.g., `count` `eq` `5`, or `clk` `rising`) without manually stepping.
   - **`Inspect state`**: Peek into a block's internal storage words (RAM contents, FIFO pointers, task state).

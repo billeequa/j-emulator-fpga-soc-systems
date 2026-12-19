@@ -1,4 +1,4 @@
-# Implementation status — v0.8.7
+# Implementation status — v0.8.8
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -32,6 +32,14 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Shared integer-picosecond event time; coincident rising edges sample old register outputs and commit together.
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
+
+## v0.8.8 browser UI polish, themes, zoom/scrollbars and UTF-8 serving
+
+- Fixed Windows UTF-8 mojibake in `jem/webserver.py` by reading HTML/JSON with explicit `encoding="utf-8"` and serving `/`, `/app.js`, and `/style.css` with explicit `; charset=utf-8` headers, plus replaced the Run glyph with a crisp inline SVG play triangle.
+- Added visible horizontal + vertical scrollbars on the schematic canvas via a scaled `#canvasSizer` wrapper, pinned the `− / 100% / + / Fit` zoom controls to the canvas viewport, and added cursor-anchored `Ctrl+Scroll` canvas zooming that does not zoom the surrounding browser page.
+- Added a **Preferences** dialog in the top ribbon with 6 selectable color themes (`Midnight Slate`, `Obsidian Dark`, `Nordic Frost`, `Solarized Dark`, `CAD Blueprint`, and `Paper Light`), wire routing style (`Curved` / `Orthogonal`), canvas dot-grid toggle, and `Auto-enable Trust` preference persisted in `localStorage`.
+- Grouped the **Blocks** palette into 10 collapsible functional categories alphabetized within each category, and converted the **Signal Explorer** into a compact, filterable, scrollable, alphabetized list beside the waveform canvas (`All` / `None` quick toggles).
+- Moved the **Trust code** toggle directly into the top toolbar (enabled by default, configurable in Preferences) and added a live `v0.8.8` version pill in the top header ribbon (served in both HTML and `/api/project`).
 
 ## v0.8.7 browser workspace, file drawer, and editor parity
 

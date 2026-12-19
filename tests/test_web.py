@@ -20,16 +20,37 @@ class TestWeb(unittest.TestCase):
             try:
                 url=process.stdout.readline().strip().split("J-Emulator: ")[1]
                 def get(route):
-                    with urlopen(url+route,timeout=5) as r:return r.read()
-                html=get("/").decode()
+                    with urlopen(url+route,timeout=5) as r:return r.read(),r.headers.get("Content-Type","")
+                from jem import __version__
+                raw_html,html_ct=get("/")
+                self.assertIn("charset=utf-8",html_ct.lower())
+                html=raw_html.decode("utf-8")
+                self.assertIn(f"v{__version__}",html)
+                self.assertIn(">−</button>",html)
+                self.assertIn("<polygon",html)
+                self.assertIn('id="trust" checked',html)
+                self.assertIn('id="prefsBtn"',html)
+                self.assertIn('id="canvasSizer"',html)
+                self.assertIn('id="signalFilter"',html)
+                for mojibake in ("âˆ’","â–¶","â†¶","â†·","Â·"):
+                    self.assertNotIn(mojibake,html)
                 token=re.search(r'name="jem-token" content="([^"]+)"',html)[1]
-                self.assertIn(b"function render",get("/app.js"))
-                self.assertIn(b".workspace",get("/style.css"))
+                js_bytes,js_ct=get("/app.js")
+                css_bytes,css_ct=get("/style.css")
+                self.assertIn("charset=utf-8",js_ct.lower())
+                self.assertIn("charset=utf-8",css_ct.lower())
+                self.assertIn(b"function render",js_bytes)
+                self.assertIn(b"BLOCK_CATEGORIES",js_bytes)
+                self.assertIn(b"preferencesDialog",js_bytes)
+                self.assertIn(b".workspace",css_bytes)
+                self.assertIn(b'data-theme="paper"',css_bytes)
                 def post(route,body,authorized=True):
                     headers={"Content-Type":"application/json","Origin":url,"X-Jem-Token":token if authorized else "wrong"}
                     request=Request(url+"/api/"+route,data=json.dumps(body).encode(),headers=headers)
                     with urlopen(request,timeout=10) as r:return json.load(r)["result"]
-                project=json.loads(get("/api/project"))["result"]["project"]
+                proj_payload=json.loads(get("/api/project")[0])["result"]
+                self.assertEqual(proj_payload["version"],__version__)
+                project=proj_payload["project"]
                 self.assertTrue(post("check",{})["resources"])
                 before=path.read_bytes()
                 draft=json.loads(json.dumps(project))
