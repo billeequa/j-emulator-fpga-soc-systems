@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "name": "I/Q setpoint tracking",
+  "duration": "32us",
+  "sample_period": "100ns",
+  "bindings": {
+    "si": "config.sp_i",
+    "sq": "config.sp_q",
+    "mi": "ddc.i",
+    "mq": "ddc.q",
+    "vi": "plant.i",
+    "vq": "plant.q",
+    "gate": "config.gate"
+  },
+  "traces": [
+    {
+      "label": "I setpoint",
+      "expression": "(si-65536*floor(si/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "I measured",
+      "expression": "(mi-65536*floor(mi/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "I actual field",
+      "expression": "vi",
+      "unit": "normalized"
+    },
+    {
+      "label": "Q setpoint",
+      "expression": "(sq-65536*floor(sq/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "Q measured",
+      "expression": "(mq-65536*floor(mq/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "Q actual field",
+      "expression": "vq",
+      "unit": "normalized"
+    },
+    {
+      "label": "Pulse gate",
+      "expression": "gate",
+      "unit": "logic",
+      "style": "step"
+    }
+  ]
+}

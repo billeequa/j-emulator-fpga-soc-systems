@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "name": "20 MHz IF scope",
+  "duration": "1us",
+  "sample_period": "12.5ns",
+  "bindings": {
+    "rf": "duc.out",
+    "dac": "dac",
+    "pickup": "plant",
+    "adc": "adc",
+    "phase": "phase",
+    "adc_phase": "adc_phase2"
+  },
+  "traces": [
+    {
+      "label": "SSB TX word",
+      "expression": "(rf-65536*floor(rf/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "DAC",
+      "expression": "dac",
+      "unit": "normalized"
+    },
+    {
+      "label": "Pickup IF",
+      "expression": "pickup",
+      "unit": "normalized"
+    },
+    {
+      "label": "ADC word",
+      "expression": "(adc-65536*floor(adc/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "LO quadrant",
+      "expression": "phase",
+      "unit": "quadrant",
+      "style": "step"
+    },
+    {
+      "label": "Aligned RX quadrant",
+      "expression": "adc_phase",
+      "unit": "quadrant",
+      "style": "step"
+    }
+  ]
+}

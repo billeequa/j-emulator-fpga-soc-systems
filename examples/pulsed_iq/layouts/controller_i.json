@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "name": "I controller debug",
+  "duration": "32us",
+  "sample_period": "100ns",
+  "bindings": {
+    "ff": "config.ff_i",
+    "error": "pi_i.error",
+    "p": "pi_i.p_debug",
+    "integ": "pi_i.i_debug",
+    "drive": "pi_i.drive",
+    "sat": "pi_i.saturated"
+  },
+  "traces": [
+    {
+      "label": "Error",
+      "expression": "(error-131072*floor(error/65536))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "Proportional correction",
+      "expression": "(p-262144*floor(p/131072))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "Integral correction",
+      "expression": "(integ-262144*floor(integ/131072))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "Feedforward",
+      "expression": "(ff-65536*floor(ff/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "Drive",
+      "expression": "(drive-65536*floor(drive/32768))/16384",
+      "unit": "normalized"
+    },
+    {
+      "label": "Saturation attempt",
+      "expression": "sat",
+      "unit": "logic",
+      "style": "step"
+    }
+  ]
+}

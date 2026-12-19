@@ -1,0 +1,588 @@
+{
+  "schema": 1,
+  "revision": 86,
+  "name": "pulsed_iq",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "Cyclone V SX 5CSXFC6D6F31C6",
+      "target": "devices/cyclone-v-sx-c6.json",
+      "resources": {
+        "logic": 41509,
+        "registers": 166036,
+        "dsp": 224,
+        "ram_bits": 5263360,
+        "ram_blocks": 514,
+        "io_pins": 288,
+        "clock_domains": null
+      },
+      "ram_block_bits": 10240,
+      "resource_model": {
+        "logic_unit": "ALM (approximate budget mapping)",
+        "dsp_operand_bits": [
+          18,
+          18
+        ],
+        "dsp_unit": "18x18 multiplier position",
+        "ram_shapes": [
+          [
+            8192,
+            1
+          ],
+          [
+            4096,
+            2
+          ],
+          [
+            2048,
+            5
+          ],
+          [
+            1024,
+            10
+          ],
+          [
+            512,
+            20
+          ],
+          [
+            256,
+            40
+          ]
+        ],
+        "ram_dual_shapes": [
+          [
+            8192,
+            1
+          ],
+          [
+            4096,
+            2
+          ],
+          [
+            2048,
+            5
+          ],
+          [
+            1024,
+            10
+          ],
+          [
+            512,
+            20
+          ]
+        ]
+      },
+      "device_info": {
+        "vendor": "Altera",
+        "family": "Cyclone V SX",
+        "part": "5CSXFC6D6F31C6",
+        "board_example": "DE10-Standard (same fabric part)",
+        "hps": "dual Cortex-A9; not emulated at instruction level",
+        "catalog_revision": "2015 reference manual plus 2023 memory handbook",
+        "sources": [
+          "https://cdrdv2-public.intel.com/654687/rm_cv_soc_dev_board.pdf",
+          "https://cdrdv2-public.intel.com/666995/cv_5v2-683375-666995.pdf",
+          "https://www.terasic.com.tw/cgi-bin/page/archive.pl?CategoryNo=165&Language=English&No=1081&PartNo=2"
+        ],
+        "notes": "M10K only; no MLAB budget, pin assignment, HPS resources or timing closure. DSP budget counts 18-bit multiplier positions, not physical DSP blocks."
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "fabric_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "12.5ns"
+      },
+      "x": 20,
+      "y": 30
+    },
+    {
+      "id": "arm_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "25ns"
+      },
+      "x": 20,
+      "y": 210
+    },
+    {
+      "id": "boot",
+      "kind": "power_reset",
+      "device": null,
+      "params": {
+        "release": "200ns"
+      },
+      "x": 20,
+      "y": 390
+    },
+    {
+      "id": "arm",
+      "kind": "tcp_processor",
+      "device": null,
+      "params": {
+        "width": 32,
+        "bus": "llrf",
+        "port": 8872,
+        "allow_async": false
+      },
+      "x": 260,
+      "y": 210
+    },
+    {
+      "id": "shadow_gi",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 32
+      },
+      "x": 510,
+      "y": 40
+    },
+    {
+      "id": "shadow_gq",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 32
+      },
+      "x": 510,
+      "y": 160
+    },
+    {
+      "id": "shadow_sp",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 32
+      },
+      "x": 510,
+      "y": 280
+    },
+    {
+      "id": "shadow_ff",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 32
+      },
+      "x": 510,
+      "y": 400
+    },
+    {
+      "id": "shadow_commit",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 32
+      },
+      "x": 510,
+      "y": 520
+    },
+    {
+      "id": "config",
+      "kind": "verilog_seq",
+      "device": "fpga0",
+      "params": {
+        "source": "src/fpga/config.v"
+      },
+      "x": 760,
+      "y": 210
+    },
+    {
+      "id": "pi_i",
+      "kind": "verilog_seq",
+      "device": "fpga0",
+      "params": {
+        "source": "src/fpga/pi_i.v"
+      },
+      "x": 1110,
+      "y": 120
+    },
+    {
+      "id": "pi_q",
+      "kind": "verilog_seq",
+      "device": "fpga0",
+      "params": {
+        "source": "src/fpga/pi_i.v"
+      },
+      "x": 1110,
+      "y": 430
+    },
+    {
+      "id": "duc",
+      "kind": "verilog_seq",
+      "device": "fpga0",
+      "params": {
+        "source": "src/fpga/duc.v"
+      },
+      "x": 1430,
+      "y": 210
+    },
+    {
+      "id": "ddc",
+      "kind": "verilog_seq",
+      "device": "fpga0",
+      "params": {
+        "source": "src/fpga/ddc.v"
+      },
+      "x": 760,
+      "y": 710
+    },
+    {
+      "id": "phase",
+      "kind": "reset_counter",
+      "device": "fpga0",
+      "params": {
+        "width": 2
+      },
+      "x": 1110,
+      "y": 760
+    },
+    {
+      "id": "dac_phase",
+      "kind": "register",
+      "device": "fpga0",
+      "params": {
+        "width": 2
+      },
+      "x": 1430,
+      "y": 710
+    },
+    {
+      "id": "adc_phase1",
+      "kind": "register",
+      "device": "fpga0",
+      "params": {
+        "width": 2
+      },
+      "x": 490,
+      "y": 980
+    },
+    {
+      "id": "adc_phase2",
+      "kind": "register",
+      "device": "fpga0",
+      "params": {
+        "width": 2
+      },
+      "x": 760,
+      "y": 980
+    },
+    {
+      "id": "dac",
+      "kind": "sampled_dac",
+      "device": null,
+      "params": {
+        "latency_cycles": 0,
+        "width": 16,
+        "minimum": -2,
+        "maximum": 1.99993896484375,
+        "encoding": "twos_complement"
+      },
+      "x": 1710,
+      "y": 210
+    },
+    {
+      "id": "plant",
+      "kind": "tcp_component",
+      "device": null,
+      "params": {
+        "port": 8871,
+        "inputs": {
+          "drive": "real",
+          "phase": {
+            "type": "uint",
+            "width": 2
+          }
+        },
+        "outputs": {
+          "out": "real",
+          "phase": {
+            "type": "uint",
+            "width": 2
+          },
+          "i": "real",
+          "q": "real",
+          "drive_i": "real",
+          "drive_q": "real"
+        }
+      },
+      "x": 1950,
+      "y": 420
+    },
+    {
+      "id": "adc",
+      "kind": "sampled_adc",
+      "device": null,
+      "params": {
+        "latency_cycles": 1,
+        "width": 16,
+        "minimum": -2,
+        "maximum": 1.99993896484375,
+        "encoding": "twos_complement"
+      },
+      "x": 1430,
+      "y": 980
+    }
+  ],
+  "connections": [
+    {
+      "from": "shadow_gi.out",
+      "to": "config.gi"
+    },
+    {
+      "from": "shadow_gq.out",
+      "to": "config.gq"
+    },
+    {
+      "from": "shadow_sp.out",
+      "to": "config.sp"
+    },
+    {
+      "from": "shadow_ff.out",
+      "to": "config.ff"
+    },
+    {
+      "from": "shadow_commit.out",
+      "to": "config.commit"
+    },
+    {
+      "from": "arm_clk.out",
+      "to": "arm.clk"
+    },
+    {
+      "from": "boot.out",
+      "to": "arm.reset"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "config.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "pi_i.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "pi_q.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "duc.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "ddc.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "phase.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "dac_phase.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "dac.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "plant.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "adc.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "adc_phase1.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "adc_phase2.clk"
+    },
+    {
+      "from": "boot.out",
+      "to": "config.reset"
+    },
+    {
+      "from": "boot.out",
+      "to": "pi_i.reset"
+    },
+    {
+      "from": "boot.out",
+      "to": "pi_q.reset"
+    },
+    {
+      "from": "boot.out",
+      "to": "duc.reset"
+    },
+    {
+      "from": "boot.out",
+      "to": "ddc.reset"
+    },
+    {
+      "from": "boot.out",
+      "to": "phase.b"
+    },
+    {
+      "from": "ddc.tick",
+      "to": "config.tick"
+    },
+    {
+      "from": "ddc.tick",
+      "to": "pi_i.tick"
+    },
+    {
+      "from": "ddc.tick",
+      "to": "pi_q.tick"
+    },
+    {
+      "from": "config.sp_i",
+      "to": "pi_i.setpoint"
+    },
+    {
+      "from": "config.kp_i",
+      "to": "pi_i.kp"
+    },
+    {
+      "from": "config.ki_i",
+      "to": "pi_i.ki"
+    },
+    {
+      "from": "config.ff_i",
+      "to": "pi_i.feedforward"
+    },
+    {
+      "from": "config.gate",
+      "to": "pi_i.gate"
+    },
+    {
+      "from": "ddc.i",
+      "to": "pi_i.measured"
+    },
+    {
+      "from": "pi_i.drive",
+      "to": "duc.i"
+    },
+    {
+      "from": "config.sp_q",
+      "to": "pi_q.setpoint"
+    },
+    {
+      "from": "config.kp_q",
+      "to": "pi_q.kp"
+    },
+    {
+      "from": "config.ki_q",
+      "to": "pi_q.ki"
+    },
+    {
+      "from": "config.ff_q",
+      "to": "pi_q.feedforward"
+    },
+    {
+      "from": "config.gate",
+      "to": "pi_q.gate"
+    },
+    {
+      "from": "ddc.q",
+      "to": "pi_q.measured"
+    },
+    {
+      "from": "pi_q.drive",
+      "to": "duc.q"
+    },
+    {
+      "from": "config.gate",
+      "to": "duc.gate"
+    },
+    {
+      "from": "phase.out",
+      "to": "duc.phase"
+    },
+    {
+      "from": "phase.out",
+      "to": "dac_phase.a"
+    },
+    {
+      "from": "duc.out",
+      "to": "dac.a"
+    },
+    {
+      "from": "dac.out",
+      "to": "plant.drive"
+    },
+    {
+      "from": "dac_phase.out",
+      "to": "plant.phase"
+    },
+    {
+      "from": "plant.out",
+      "to": "adc.a"
+    },
+    {
+      "from": "plant.phase",
+      "to": "adc_phase1.a"
+    },
+    {
+      "from": "adc_phase1.out",
+      "to": "adc_phase2.a"
+    },
+    {
+      "from": "adc_phase2.out",
+      "to": "ddc.phase"
+    },
+    {
+      "from": "adc.out",
+      "to": "ddc.sample"
+    },
+    {
+      "from": "adc.valid",
+      "to": "ddc.valid"
+    }
+  ],
+  "buses": {
+    "llrf": {
+      "latency": "10ns",
+      "registers": [
+        {
+          "address": 4096,
+          "node": "shadow_gi",
+          "access": "rw"
+        },
+        {
+          "address": 4100,
+          "node": "shadow_gq",
+          "access": "rw"
+        },
+        {
+          "address": 4104,
+          "node": "shadow_sp",
+          "access": "rw"
+        },
+        {
+          "address": 4108,
+          "node": "shadow_ff",
+          "access": "rw"
+        },
+        {
+          "address": 4112,
+          "node": "shadow_commit",
+          "access": "rw"
+        },
+        {
+          "address": 4116,
+          "node": "config",
+          "access": "ro"
+        }
+      ]
+    }
+  }
+}
