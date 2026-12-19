@@ -6,22 +6,32 @@ from .project import ValidationError, ticks, MAX_TIME
 
 def capture(sim,duration,probes,trigger,threshold=0.5,edge="rising",pre=128,post=128,max_events=100000):
     """Capture up to pre previous event samples, the crossing and post samples."""
-    if edge not in ("rising","falling","either") or type(pre)!=int or type(post)!=int or not 0<=pre<=100000 or not 0<=post<=100000:
-        raise ValidationError("Invalid capture settings")
-    if not isinstance(threshold,(int,float)) or not math.isfinite(threshold):raise ValidationError("Invalid threshold")
-    end=sim.time_ps+ticks(duration)
-    if end>MAX_TIME:raise ValidationError("Time overflow")
-    probes=list(dict.fromkeys([*probes,trigger]))
-    from .execution import TRACE_CELLS
-    if (pre+post+1)*(len(probes)+1)>TRACE_CELLS:raise ValidationError("Trigger capture exceeds trace cell limit")
-    for p in probes:sim.peek(p)
+    from .execution import ExecutionLimit,TRACE_CELLS,check_max_events,mark_preflight
+    try:
+        check_max_events(max_events)
+        if edge not in ("rising","falling","either") or type(pre)!=int or type(post)!=int or not 0<=pre<=100000 or not 0<=post<=100000:
+            raise ValidationError("Invalid capture settings")
+        if isinstance(threshold,bool) or not isinstance(threshold,(int,float)) or not math.isfinite(threshold):raise ValidationError("Invalid threshold")
+        end=sim.time_ps+ticks(duration)
+        if end>MAX_TIME:raise ValidationError("Time overflow")
+        probes=list(dict.fromkeys([*probes,trigger]))
+        if (pre+post+1)*(len(probes)+1)>TRACE_CELLS:raise ValidationError("Trigger capture exceeds trace cell limit")
+        for p in probes:sim.peek(p)
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
+    start=sim.time_ps
     def row():return {"time_ps":sim.time_ps,**{p:sim.peek(p) for p in probes}}
     before=deque(maxlen=pre); before.append(row())
     previous=sim.peek(trigger)>=threshold
     result=[]; trigger_time=None
     events=0
     while sim.time_ps<end:
-        if events>=max_events:raise ValidationError("Capture event limit reached")
+        if events>=max_events:
+            err=ExecutionLimit("Capture event limit reached")
+            err.details={"phase":"execution","termination":"limit","category":"limit","mode":"capture",
+                         "start_time_ps":start,"end_time_ps":sim.time_ps,"events":events,"max_events":max_events,
+                         "samples":len(result) if trigger_time is not None else len(before)}
+            raise err
         sim._advance(end);events+=1
         current=sim.peek(trigger)>=threshold
         crossing=current!=previous and (edge=="either" or current==(edge=="rising"))
@@ -38,11 +48,16 @@ def capture(sim,duration,probes,trigger,threshold=0.5,edge="rising",pre=128,post
 
 def sample(sim,signal,period,count,max_events=100000):
     """Observe exactly count evenly spaced points, with intervening events."""
-    dt=ticks(period)
-    if dt<1 or type(count)!=int or not 1<=count<=65536:raise ValidationError("Invalid sample interval or count")
-    sim.peek(signal)
-    start=sim.time_ps
-    if start+(count-1)*dt>MAX_TIME:raise ValidationError("Time overflow")
+    from .execution import check_max_events,mark_preflight
+    try:
+        check_max_events(max_events)
+        dt=ticks(period)
+        if dt<1 or type(count)!=int or not 1<=count<=65536:raise ValidationError("Invalid sample interval or count")
+        sim.peek(signal)
+        start=sim.time_ps
+        if start+(count-1)*dt>MAX_TIME:raise ValidationError("Time overflow")
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
     trace=sim.run((count-1)*dt,[signal],max_events=max_events,sample_period=dt,max_samples=count)
     return [row[signal] for row in trace]
 
@@ -52,7 +67,11 @@ def _check_fft_count(n):
 
 def sample_spectrum(sim,signal,period,count,max_events=100000):
     """Check the requested grid before consuming simulation events."""
-    _check_fft_count(count)
+    from .execution import mark_preflight
+    try:
+        _check_fft_count(count)
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
     return spectrum(sample(sim,signal,period,count,max_events),period)
 
 def fft(values):

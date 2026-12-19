@@ -1,4 +1,4 @@
-# Implementation status — v0.8.5
+# Implementation status — v0.8.6
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -32,6 +32,15 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Shared integer-picosecond event time; coincident rising edges sample old register outputs and commit together.
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
+
+## v0.8.6 hardening and acceptance infrastructure
+
+- Formal SPEC.md §11 acceptance suite covering A01–A13 in `tests/test_acceptance_project.py`, `tests/test_acceptance_core.py`, `tests/test_acceptance_processor.py`, and `tests/test_acceptance_loopback.py`, with explicit remaining blockers tracked for v0.9.0–v0.9.3 rather than overstated compliance.
+- Separated **authoring identity** from **executable identity** (`jem/agent_graph.py`, `jem/agent_edit.py`, `jem/repro.py`, `jem/webserver.py`, `jem/web/app.js`). Presentation-only layout saves increment revision without resetting live simulation state or breaking compatible checkpoints/replays; external on-disk source edits invalidate the active session and report `stale_reason` / `invalidated_previous_session`.
+- Expanded independent arbitrary-precision digital/Verilog correctness tests across boundary widths `1, 2, 7, 8, 16, 31, 32, 33, 63, 64` (`tests/test_digital_correctness.py`), plus optional dev-only Icarus Verilog cross-check; emitted Verilog boolean subexpressions now explicitly widen to `uint64_t`.
+- Completed preflight validation and structured failure taxonomy (`PREFLIGHT_REJECTED` / `rejected`, `EXECUTION_LIMIT` / `limit`, `CALLBACK_ERROR` / `callback_error`, `NUMERIC_ERROR` / `runtime_error`, `ASSERTION_FAILED` / `CONDITION_UNFULFILLED` / `DIAGNOSTIC_FAILED`) across `run`, `step`, `capture`, `sample`, `spectrum`, `plot`, `measure`, `stream`, and `until`.
+- Reported full cycle paths for combinational cycles (`jem/graph.py`), normalized POSIX source paths on Windows (`jem/agent_edit.py`, `jem/accuracy.py`), added default `cc`/`gcc`/`clang` toolchain discovery and Windows `CC` path handling (`jem/build.py`), and added GitHub Actions CI (`.github/workflows/ci.yml`).
+- Manual interactive visual GUI acceptance remains outstanding.
 
 ## v0.8.5 corrections
 

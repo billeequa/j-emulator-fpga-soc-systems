@@ -189,19 +189,96 @@ def layout(project):
         x+=240*((len(items)+5)//6)+60
     return project
 
-def fingerprint(project):
-    """Hash authored graph and ordinary project files; not a full external-state replay."""
+PRESENTATION_TOP_KEYS = ("revision", "name", "layout", "layouts", "display", "ui", "view", "positions")
+PRESENTATION_NODE_KEYS = ("x", "y", "display", "layout", "ui", "view")
+
+def strip_presentation(data):
+    """Strip presentation-only keys while preserving all unknown keys fail-closed."""
+    if not isinstance(data, dict):
+        return data
+    cleaned = {k: v for k, v in data.items() if k not in PRESENTATION_TOP_KEYS}
+    if isinstance(cleaned.get("nodes"), list):
+        cleaned["nodes"] = [
+            {k: v for k, v in n.items() if k not in PRESENTATION_NODE_KEYS} if isinstance(n, dict) else n
+            for n in cleaned["nodes"]
+        ]
+    return cleaned
+
+def executable_manifest(project):
+    """Return the simulation-relevant project data with presentation fields stripped."""
+    return strip_presentation(project.data)
+
+def _project_files(project, folders, *, strip_components=False):
     import hashlib
+    import json
     from .accuracy import digest_json
-    root=project.root;files={}
-    def add(path,explicit=False):
-        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):return
-        if not explicit and (any(part in ("__pycache__","runs","build",".git",".jem-build") for part in path.relative_to(root).parts) or path.suffix in (".pyc",".so",".dll",".dylib")):return
-        with path.open("rb") as f:files[path.relative_to(root).as_posix()]=hashlib.file_digest(f,"sha256").hexdigest()
-    for kind in ("src","components","targets","experiments","layouts"):
-        for path in (root/kind).rglob("*"):add(path)
-    # Explicit dependencies can be outside the standard folders.
-    for _,path in project.referenced_sources(allow_missing=True):
-        if path.relative_to(root).as_posix() not in files:add(path,explicit=True)
-    return {"project_sha256":digest_json(project.data),"authored_files":dict(sorted(files.items())),"revision":project.data["revision"],
-            "scope":"saved graph and authored files; excludes runtime state and external dependencies"}
+    root = project.root.resolve()
+    files = {}
+    def add(path, explicit=False):
+        if not path.is_file() or path.is_symlink():
+            return
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            return
+        rel = resolved.relative_to(root)
+        if not explicit and (
+            any(part in ("__pycache__", "runs", "build", ".git", ".jem-build") for part in rel.parts)
+            or path.suffix in (".pyc", ".so", ".dll", ".dylib")
+        ):
+            return
+        key = rel.as_posix()
+        if strip_components and rel.parts and rel.parts[0] == "components" and path.suffix.lower() == ".json":
+            try:
+                doc = json.loads(path.read_text())
+                if isinstance(doc, dict) and isinstance(doc.get("nodes"), list):
+                    files[key] = digest_json(strip_presentation(doc))
+                    return
+            except (ValueError, OSError):
+                pass
+        with path.open("rb") as f:
+            files[key] = hashlib.file_digest(f, "sha256").hexdigest()
+    for kind in folders:
+        folder = root / kind
+        if folder.is_dir():
+            for path in folder.rglob("*"):
+                add(path)
+    # Explicit dependencies can live outside the standard folders (including layouts/experiments).
+    for _, path in project.referenced_sources(allow_missing=True):
+        resolved = path.resolve()
+        if resolved.is_relative_to(root) and resolved.relative_to(root).as_posix() not in files:
+            add(path, explicit=True)
+    return dict(sorted(files.items()))
+
+def executable_identity(project):
+    """Identity of connectivity, parameters, devices, buses and executable/referenced sources."""
+    from .accuracy import digest_json
+    exec_sha = digest_json(executable_manifest(project))
+    exec_files = _project_files(project, ("src", "components", "targets"), strip_components=True)
+    return {
+        "executable_sha256": exec_sha,
+        "executable_files": exec_files,
+        "executable_identity": digest_json({"executable_sha256": exec_sha, "executable_files": exec_files}),
+    }
+
+def fingerprint(project):
+    """Return both authoring and executable identities for a project.
+
+    Authoring identity covers the complete saved project (including positions, display
+    settings, revision and all authored files). Executable identity excludes presentation-only
+    metadata so layout edits do not invalidate an identical running simulation.
+    """
+    from .accuracy import digest_json
+    auth_sha = digest_json(project.data)
+    authored_files = _project_files(project, ("src", "components", "targets", "experiments", "layouts"))
+    exec_info = executable_identity(project)
+    return {
+        "project_sha256": auth_sha,
+        "authoring_sha256": auth_sha,
+        "authoring_identity": digest_json({"authoring_sha256": auth_sha, "authored_files": authored_files}),
+        "executable_sha256": exec_info["executable_sha256"],
+        "executable_identity": exec_info["executable_identity"],
+        "executable_files": exec_info["executable_files"],
+        "authored_files": authored_files,
+        "revision": project.data["revision"],
+        "scope": "authoring identity covers saved graph, positions, display settings, revision and authored files; executable identity covers simulation-relevant graph, devices, buses and executable/referenced sources",
+    }

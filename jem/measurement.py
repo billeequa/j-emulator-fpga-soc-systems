@@ -18,6 +18,7 @@ def prepare(config):
         if not isinstance(m,dict) or not isinstance(m.get("id"),str) or not m["id"] or m["id"] in ids:raise ValidationError("Unique measurement id required")
         ids.add(m["id"]);kind=m.get("metric")
         if kind not in METRICS:raise ValidationError(f"Unknown metric {kind}")
+        if "expression" not in m or not isinstance(m["expression"],str) or not m["expression"]:raise ValidationError(f"{m['id']}: expression is required")
         expr=Expression(m["expression"],names)
         ref=Expression(m["reference"],names) if "reference" in m else None
         if kind=="latency_ps" and ref is None:raise ValidationError("Latency requires reference expression")
@@ -104,20 +105,28 @@ def evaluate(config,rows):
             "note":"Sampled observations, no guarantee of between-sample behavior; settling only through end of selected window"}
 
 def acquire(sim,config,*,duration=None,sample_period=None,max_events=100000):
-    b,definitions,decode=prepare(config)
-    d=ticks(duration if duration is not None else config.get("duration","100ns"))
-    period=sample_period if sample_period is not None else config.get("sample_period")
-    dt=ticks(period) if period is not None else None
-    if dt==0:raise ValidationError("Sample period must be positive")
-    for m,_,_,lo,hi in definitions:
-        if lo>d or hi is not None and hi>d:raise ValidationError(f"{m['id']}: window outside acquisition")
-        if dt and not any(lo<=t<=(hi if hi is not None else d) for t in (min(d,((lo+dt-1)//dt)*dt),d)):
-            raise ValidationError(f"{m['id']}: window contains no samples")
-    check_decode(sim,b,decode)
-    cap=100001
-    if dt is not None:
-        count=1+(d+dt-1)//dt
-        if count>cap or count*(1+len(b))>TRACE_CELLS:
-            raise ValidationError("Measurement grid exceeds trace limit")
+    from .execution import Probes,check_max_events,mark_preflight
+    from .project import MAX_TIME
+    try:
+        check_max_events(max_events)
+        b,definitions,decode=prepare(config)
+        d=ticks(duration if duration is not None else config.get("duration","100ns"))
+        if sim.time_ps+d>MAX_TIME:raise ValidationError("Time overflow")
+        period=sample_period if sample_period is not None else config.get("sample_period")
+        dt=ticks(period) if period is not None else None
+        if dt==0:raise ValidationError("Sample period must be positive")
+        for m,_,_,lo,hi in definitions:
+            if lo>d or hi is not None and hi>d:raise ValidationError(f"{m['id']}: window outside acquisition")
+            if dt and not any(lo<=t<=(hi if hi is not None else d) for t in (min(d,((lo+dt-1)//dt)*dt),d)):
+                raise ValidationError(f"{m['id']}: window contains no samples")
+        Probes(sim,list(dict.fromkeys(b.values())))
+        check_decode(sim,b,decode)
+        cap=100001
+        if dt is not None:
+            count=1+(d+dt-1)//dt
+            if count>cap or count*(1+len(b))>TRACE_CELLS:
+                raise ValidationError("Measurement grid exceeds trace limit")
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
     trace=sim.run(d,list(dict.fromkeys(b.values())),sample_period=dt,max_events=max_events,max_samples=cap)
     return trace,evaluate(config,trace)

@@ -38,7 +38,7 @@ def verify(project,reference,*,trust=False,engine="auto",max_events=100_000):
     failed=[];fail_count=0;count=0;by_signal={};events=0;engines=set()
     with project.build(trust=trust) as sim:
         initial=sim.state()["values"]
-        sources={str(n["source"].relative_to(project.root)):hashlib.sha256(n["source"].read_bytes()).hexdigest()
+        sources={n["source"].relative_to(project.root).as_posix():hashlib.sha256(n["source"].read_bytes()).hexdigest()
                  for n in sim.nodes if n.get("source")}
         for row in reference["samples"]:
             if not isinstance(row,dict):raise ValidationError("Reference samples must be objects")

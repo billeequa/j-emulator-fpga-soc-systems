@@ -39,12 +39,14 @@ class TestWeb(unittest.TestCase):
                 self.assertEqual(post("step",{"clock":"clk","edges":2})["final"]["values"]["count"],2)
                 self.assertEqual(post("run",{"duration":"20ns"})["final"]["values"]["count"],4)
                 with self.assertRaises(HTTPError) as denied: post("reset",{},False)
+                denied.exception.close()
                 self.assertEqual(denied.exception.code,403)
                 project["nodes"][2]["params"]["value"]=5
                 saved=post("save",{"project":project})
                 self.assertEqual(saved["revision"],project["revision"]+1)
                 self.assertEqual(post("step",{"clock":"clk","edges":1})["final"]["values"]["mask"],5)
-                with self.assertRaises(HTTPError):post("save",{"project":project})
+                with self.assertRaises(HTTPError) as stale:post("save",{"project":project})
+                stale.exception.close()
                 post("reset",{})
             finally:
                 process.terminate();process.wait(timeout=5)

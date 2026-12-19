@@ -1,4 +1,4 @@
-# Reproducibility and debugging (v0.8.2)
+# Reproducibility and debugging (v0.8.6)
 
 A checkpoint and a recording are distinct. A checkpoint stores an event-boundary
 state for continuing the same model; a recording stores effective external
@@ -17,12 +17,16 @@ python -m jem state-inspect examples/storage memory --duration 30ns --limit 16
 Use distinct file paths for the manifest, checkpoint and record. Artifacts use
 schema 1, kind, payload, and an SHA-256 corruption check; file replacement is
 atomic. They are limited to 64 MiB; checkpoint arrays contain explicit native
-words, not raw pointers or a pickle. Engine version and source hashes, project
-revision and authored-file hashes, policy, host OS/architecture/Python/byte
-order and compiler command/version identity are pinned. This includes explicit
-project-relative sources referenced by nested subsystem definitions.
+words, not raw pointers or a pickle. Engine version and source hashes, project executable identity (connectivity,
+parameters, devices, buses, and executable/referenced files including nested
+subsystem definitions), policy, host OS/architecture/Python/byte order and
+resolved compiler command/version identity are pinned for restore and replay
+compatibility. Authoring metadata (positions, revision, display settings, and
+non-referenced layouts/experiments) is still recorded in run identities and
+manifests for traceability, while presentation-only layout saves do not
+invalidate a running simulation or an otherwise identical checkpoint/replay.
 Direct Python callbacks execute the source bytes checked against the recorded
-hash. A changed identity is rejected.
+hash. Any executable identity mismatch is rejected.
 This is deliberately same-build/host replay, not a portable archival format.
 Compiler identity is not a cryptographic identity of every toolchain binary;
 untracked dependencies and external programs are not captured. Manifests

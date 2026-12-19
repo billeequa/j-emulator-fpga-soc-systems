@@ -26,11 +26,13 @@ def call(port,action,args):
                     headers={"Content-Type":"application/json","X-Jem-Token":token[1],"Origin":base,"X-Jem-Client":"cli"})
         try:
             with opener.open(req,timeout=120) as response:r=json.load(response)
-        except HTTPError as e:r=json.load(e)
+        except HTTPError as e:
+            with e:r=json.load(e)
         if not r.get("ok"):
             err=ValidationError(r.get("error","Session request failed"))
             if "diagnostics" in r:err.diagnostics=r["diagnostics"]
             if "code" in r:err.code=r["code"]
+            if "category" in r:err.category=r["category"]
             if "execution" in r:err.details=r["execution"]
             raise err
         return r["result"]

@@ -128,13 +128,15 @@ def elaborate(self,policy=None):
         required-=set(n.get('optional_ports',[]))
         if not required<=set(n["inputs"]): raise ValidationError(f"{n['id']}: missing ports {required-set(n['inputs'])}")
     comb={i for i,n in enumerate(nodes) if (n["ports"] or n["lowered"]=="_expression") and not n.get("clock_port")} | {i for i,n in enumerate(nodes) if n["kind"] in ("generator","waveform")}
-    order=[]; visiting=set(); done=set()
+    order=[]; visiting=set(); trail=[]; done=set()
     def visit(i):
-        if i in visiting: raise ValidationError(f"Combinational cycle at {nodes[i]['id']}")
+        if i in visiting:
+            cycle=[nodes[k]["id"] for k in trail[trail.index(i):]]+[nodes[i]["id"]]
+            raise ValidationError(f"Combinational cycle: {' -> '.join(cycle)}")
         if i in done or i not in comb: return
-        visiting.add(i)
+        visiting.add(i); trail.append(i)
         for j in nodes[i]["inputs"].values(): visit(j)
-        visiting.remove(i); done.add(i); order.append(i)
+        trail.pop(); visiting.remove(i); done.add(i); order.append(i)
     for i in sorted(comb): visit(i)
     # Propagate digital clock domains through combinational paths.
     domains=[set() for n in nodes]

@@ -25,12 +25,36 @@ class Workspace:
         self.path=manifest_path(path)
         self.sim=None
         self.revision=None
+        self.exec_id=None
+        self.exec_files=None
+        self.stale_reason=None
         self.trace=[]
     def close(self):
         if self.sim: self.sim.close()
         self.sim=None
         self.revision=None
+        self.exec_id=None
+        self.exec_files=None
         self.trace=[]
+    def _sync(self,p):
+        from .agent_graph import executable_identity
+        exec_info=executable_identity(p)
+        new_id=exec_info["executable_identity"]
+        if self.sim is not None and self.exec_id!=new_id:
+            old_files=self.exec_files or {}
+            new_files=exec_info["executable_files"]
+            changed=sorted(k for k in old_files.keys()|new_files.keys() if old_files.get(k)!=new_files.get(k))
+            reason=(
+                f"Executable source file(s) changed on disk ({', '.join(changed[:5])}); simulation invalidated"
+                if changed else
+                "Executable project definition changed on disk; simulation invalidated"
+            )
+            self.close()
+            self.stale_reason=reason
+            return new_id,exec_info,reason
+        if self.sim is not None:
+            self.revision=p.data["revision"]
+        return new_id,exec_info,None
     def dispatch(self,action,body):
         p=Project.load(self.path)
         if action in ("plot_list","plot_read","plot_save"):
@@ -83,7 +107,7 @@ class Workspace:
             if not self.trust and body.get("trust") is not True and any(isinstance(o,dict) and o.get("op") in ("import","attach") for o in definition.get("operations",[])):
                 raise ValidationError("Session file imports require explicit trust")
             result=apply(self.path,definition,base=p.root,dry_run=body.get("dry_run",False),draft=body.get("draft",False),policy=body.get("policy"),full=body.get("full",False))
-            if result["applied"]:self.close()
+            if result["applied"]:self._sync(Project.load(self.path))
             return result
         if action=="batch":
             actions=body["actions"]
@@ -103,7 +127,7 @@ class Workspace:
             return evaluate(body["definition"],self.trace)
         if action=="group":
             if body.get("revision")!=p.data.get("revision"):raise ValidationError("Project changed on disk; reload")
-            p.group(body["id"],body["members"]).save();self.close();return p.data
+            p.group(body["id"],body["members"]).save();self._sync(p);return p.data
         if action=="component_read":
             path=safe_source(p.root,body["source"])
             if not path.is_relative_to((p.root/"components").resolve()) or path.suffix!=".json":raise ValidationError("Select a component definition")
@@ -123,7 +147,7 @@ class Workspace:
                 os.replace(tmp,path)
             finally:
                 if os.path.exists(tmp):os.unlink(tmp)
-            p.save();self.close();return {"hash":hashlib.sha256(raw).hexdigest(),"revision":p.data["revision"]}
+            p.save();self._sync(p);return {"hash":hashlib.sha256(raw).hexdigest(),"revision":p.data["revision"]}
         if action=="save" or (action=="check" and "project" in body):
             data=body["project"]
             if data.get("revision")!=p.data.get("revision"): raise ValidationError("Project changed on disk; reload before saving")
@@ -132,7 +156,7 @@ class Workspace:
                 raise ValidationError("Invalid project document")
             p=Project(self.path,data)
             if action=="check":return p.check()
-            p.save(); self.close(); return p.data
+            p.save(); self._sync(p); return p.data
         if action in ("source_read","source_write"):
             node=next((n for n in p.data["nodes"] if n["id"]==body.get("node")),None)
             if node is None:raise ValidationError("Unknown node")
@@ -152,13 +176,14 @@ class Workspace:
                 os.replace(tmp,path)
             finally:
                 if os.path.exists(tmp):os.unlink(tmp)
-            p.save();self.close();return {"project":p.data,"hash":hashlib.sha256(replacement).hexdigest()}
+            p.save();self._sync(p);return {"project":p.data,"hash":hashlib.sha256(replacement).hexdigest()}
         if action=="check": return p.check()
         if action=="reset":
-            self.close(); return {"time_ps":0,"values":{}}
+            self.close(); self.stale_reason=None; return {"time_ps":0,"values":{}}
         if action in ("record_start","record_save","checkpoint_save","checkpoint_restore","run_manifest"):
             from .repro import write,manifest
             from .project import INDEX
+            from .agent_graph import executable_identity
             name=body.get("name","")
             if action!="record_start" and (not isinstance(name,str) or not INDEX.fullmatch(name)):
                 raise ValidationError("Run artifact requires a simple name")
@@ -172,8 +197,12 @@ class Workspace:
                 fresh=p.build(trust=self.trust or body.get("trust") is True,record=action=="record_start")
                 try:result=fresh.restore_checkpoint(path) if action=="checkpoint_restore" else {"recording":True,"time_ps":0}
                 except BaseException:fresh.close();raise
-                self.close();self.sim=fresh;self.revision=p.data["revision"];return result
-            if not self.sim or self.revision!=p.data["revision"]:raise ValidationError("No current simulation for artifact")
+                exec_info=executable_identity(p)
+                self.close();self.sim=fresh;self.revision=p.data["revision"]
+                self.exec_id=exec_info["executable_identity"];self.exec_files=exec_info["executable_files"]
+                self.stale_reason=None;return result
+            _,_,stale_reason=self._sync(p)
+            if not self.sim:raise ValidationError(stale_reason or "No current simulation for artifact")
             if action=="record_save":return self.sim.save_record(path)
             if action=="checkpoint_save":return self.sim.save_checkpoint(path)
             return write(path,"manifest",manifest(self.sim))
@@ -182,56 +211,64 @@ class Workspace:
         if action in SESSION_ACTIONS:return session_read(p,action,body)
         if action in ("run","step","set","registers","transact","capture","spectrum","plot_run","state","peek","measure","until","state_inspect","history","stream"):
             rev=p.data["revision"]
-            if not self.sim or self.revision!=rev:
-                self.close(); self.sim=p.build(trust=self.trust or body.get("trust") is True); self.revision=rev
+            new_exec_id,exec_info,stale_reason=self._sync(p)
+            if not self.sim:
+                self.sim=p.build(trust=self.trust or body.get("trust") is True)
+                self.revision=rev;self.exec_id=new_exec_id;self.exec_files=exec_info["executable_files"]
+            rebuilt_reason=stale_reason or self.stale_reason
+            if rebuilt_reason:self.stale_reason=None
             assert self.sim
-            if action=="stream":
-                self.trace=[];return session_stream(p,self.sim,body)
-            if action=="until":
-                self.trace=[]
-                return self.sim.until(body["condition"],body["duration"],watch=body.get("watch",[]),history=body.get("history",100),max_events=min(body.get("max_events",100000),1000000))
-            if action=="state_inspect":return self.sim.inspect_state(body["signal"],body.get("offset",0),body.get("limit",32))
-            if action=="history":
-                return self.sim.transaction_history(body.get("limit",100),body.get("offset",0),body.get("issuer"),body.get("bus"))
-            if action=="peek":return {"time_ps":self.sim.time_ps,"values":{n:self.sim.peek(n) for n in body["signals"]}}
-            if action=="state":return self.sim.state() if not body.get("compact") else {"time_ps":self.sim.time_ps,"execution":self.sim.last_run,"build":self.sim.build_report}
-            if action=="measure":
-                from .measurement import acquire
-                self.trace,result=acquire(self.sim,body["definition"],duration=body.get("duration"),sample_period=body.get("sample_period"),max_events=min(body.get("max_events",100000),1000000))
-                result["execution"]=self.sim.last_run
-                return result
-            if action=="plot_run":
-                from .analysis import acquire
-                try:
-                    self.trace,result=acquire(self.sim,body["definition"],body.get("duration"),body.get("sample_period"),min(body.get("max_events",20000),1000000))
-                except ValidationError as e:
-                    if hasattr(e,"acquired_trace"):
-                        self.trace=e.acquired_trace
-                        e.details["capture_preserved"]=True
-                        e.final=self.sim.state()
-                    raise
-                return {"plot":result,"final":self.sim.state(),"execution":self.sim.last_run}
-            if action=="capture":
-                from .instrument import capture
-                result=self.sim.capture(body.get("duration","1us"),body.get("probes",[]),body["trigger"],body.get("threshold",0.5),body.get("edge","rising"),body.get("pre",128),body.get("post",128),20000)
-                self.trace=result["trace"]
-                return {**result,"final":self.sim.state()}
-            if action=="spectrum":
-                from .instrument import sample_spectrum
-                period=body.get("period","10ns")
-                return {"bins":sample_spectrum(self.sim,body["signal"],period,body.get("count",1024),20000),"final":self.sim.state()}
-            if action=="registers":return {"registers":self.sim.registers(),"transactions":self.sim.transactions(),"final":self.sim.state()}
-            if action=="transact":
-                result=self.sim.transact(body["bus"],body["op"],body["address"],body.get("value",0))
-                return {"result":result,"registers":self.sim.registers(),"final":self.sim.state()}
-            if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1),engine=body.get("engine","auto"),profile_native=body.get("profile_native",False)),"execution":self.sim.last_run}
-            if action=="set":
-                self.sim.set(body["id"],body["value"]); return {"final":self.sim.state()}
-            trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False),profile=body.get("profile_callbacks",False),profile_native=body.get("profile_native",False),engine=body.get("engine","auto"))
-            self.trace=trace
-            if body.get("compact"):return {"samples":len(trace),"time_ps":self.sim.time_ps,"execution":self.sim.last_run,"build":self.sim.build_report}
-            return {"trace":trace,"final":self.sim.state(),"execution":self.sim.last_run}
+            res=self._run_sim_action(p,action,body)
+            if rebuilt_reason and isinstance(res,dict):res["invalidated_previous_session"]=rebuilt_reason
+            return res
         raise ValidationError("Unknown action")
+    def _run_sim_action(self,p,action,body):
+        from .tracefile import session_stream
+        if action=="stream":
+            self.trace=[];return session_stream(p,self.sim,body)
+        if action=="until":
+            self.trace=[]
+            return self.sim.until(body["condition"],body["duration"],watch=body.get("watch",[]),history=body.get("history",100),max_events=min(body.get("max_events",100000),1000000))
+        if action=="state_inspect":return self.sim.inspect_state(body["signal"],body.get("offset",0),body.get("limit",32))
+        if action=="history":
+            return self.sim.transaction_history(body.get("limit",100),body.get("offset",0),body.get("issuer"),body.get("bus"))
+        if action=="peek":return {"time_ps":self.sim.time_ps,"values":{n:self.sim.peek(n) for n in body["signals"]}}
+        if action=="state":return self.sim.state() if not body.get("compact") else {"time_ps":self.sim.time_ps,"execution":self.sim.last_run,"build":self.sim.build_report}
+        if action=="measure":
+            from .measurement import acquire
+            self.trace,result=acquire(self.sim,body["definition"],duration=body.get("duration"),sample_period=body.get("sample_period"),max_events=min(body.get("max_events",100000),1000000))
+            result["execution"]=self.sim.last_run
+            return result
+        if action=="plot_run":
+            from .analysis import acquire
+            try:
+                self.trace,result=acquire(self.sim,body["definition"],body.get("duration"),body.get("sample_period"),min(body.get("max_events",20000),1000000))
+            except ValidationError as e:
+                if hasattr(e,"acquired_trace"):
+                    self.trace=e.acquired_trace
+                    e.details["capture_preserved"]=True
+                    e.final=self.sim.state()
+                raise
+            return {"plot":result,"final":self.sim.state(),"execution":self.sim.last_run}
+        if action=="capture":
+            result=self.sim.capture(body.get("duration","1us"),body.get("probes",[]),body["trigger"],body.get("threshold",0.5),body.get("edge","rising"),body.get("pre",128),body.get("post",128),min(body.get("max_events",20000),1000000))
+            self.trace=result["trace"]
+            return {**result,"final":self.sim.state()}
+        if action=="spectrum":
+            from .instrument import sample_spectrum
+            period=body.get("period","10ns")
+            return {"bins":sample_spectrum(self.sim,body["signal"],period,body.get("count",1024),min(body.get("max_events",20000),1000000)),"final":self.sim.state()}
+        if action=="registers":return {"registers":self.sim.registers(),"transactions":self.sim.transactions(),"final":self.sim.state()}
+        if action=="transact":
+            result=self.sim.transact(body["bus"],body["op"],body["address"],body.get("value",0))
+            return {"result":result,"registers":self.sim.registers(),"final":self.sim.state()}
+        if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1),engine=body.get("engine","auto"),profile_native=body.get("profile_native",False)),"execution":self.sim.last_run}
+        if action=="set":
+            self.sim.set(body["id"],body["value"]); return {"final":self.sim.state()}
+        trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False),profile=body.get("profile_callbacks",False),profile_native=body.get("profile_native",False),engine=body.get("engine","auto"))
+        self.trace=trace
+        if body.get("compact"):return {"samples":len(trace),"time_ps":self.sim.time_ps,"execution":self.sim.last_run,"build":self.sim.build_report}
+        return {"trace":trace,"final":self.sim.state(),"execution":self.sim.last_run}
 def serve(path,port=8765,*,trust=False):
     workspace=Workspace(path,trust=trust)
     # Fail before binding if the document is missing or malformed.
@@ -257,9 +294,11 @@ def serve(path,port=8765,*,trust=False):
                     return self.reply((ASSETS/self.path[1:]).read_bytes(),mime="application/javascript" if self.path.endswith(".js") else "text/css")
                 if self.path=="/api/project":
                     p=Project.load(workspace.path)
+                    _,_,stale_reason=workspace._sync(p)
                     return self.reply({"ok":True,"result":{"project":p.data,"catalog":catalog_info(),"profiles":PROFILES,
                        "components":subsystem_catalog(p.root),"interfaces":interfaces(p.data["nodes"],p.root),"targets":target_catalog(p.root),
-                       "current":workspace.sim.state() if workspace.sim and workspace.revision==p.data["revision"] else None}})
+                       "current":workspace.sim.state() if workspace.sim else None,
+                       "stale_reason":stale_reason or workspace.stale_reason}})
                 self.reply({"ok":False,"error":"Not found"},404)
             except Exception as e: self.reply({"ok":False,"error":str(e)},400)
         def do_POST(self):
@@ -276,6 +315,7 @@ def serve(path,port=8765,*,trust=False):
                 error={"ok":False,"error":str(e)}
                 if hasattr(e,"diagnostics"):error["diagnostics"]=e.diagnostics
                 if hasattr(e,"code"):error["code"]=e.code
+                if hasattr(e,"category"):error["category"]=e.category
                 if hasattr(e,"details"):error["execution"]=e.details
                 if hasattr(e,"final"):error["final"]=e.final
                 self.reply(error,400)

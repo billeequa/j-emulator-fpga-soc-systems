@@ -8,35 +8,44 @@ import ctypes as ct
 OPS={"eq":operator.eq,"ne":operator.ne,"lt":operator.lt,"le":operator.le,"gt":operator.gt,"ge":operator.ge}
 
 def until(sim,condition,duration,watch,history,max_events):
-    if not isinstance(condition,dict) or condition.get("op") not in (*OPS,"rising","falling","change"):
-        raise ValidationError("Condition requires signal and op: eq/ne/lt/le/gt/ge/rising/falling/change")
-    name=condition["signal"];op=condition["op"];prior=sim.peek(name)
-    if op in OPS:
-        value=condition["value"]
-        if isinstance(value,str):
-            try:value=int(value,0) if type(prior)==int else float(value)
-            except ValueError as e:raise ValidationError("Invalid numeric condition literal") from e
-        if type(prior)==int and type(value)!=int:raise ValidationError("Digital conditions require an exact integer")
-        if type(value) not in (int,float):raise ValidationError("Condition value must be numeric")
-        if type(value) is float:_number(value,"condition")
-        def match(a,b):return OPS[op](b,value)
-    elif op=="change": 
-        def match(a,b):return a!=b
-    elif op=="rising":
-        def match(a,b):return not a and bool(b)
-    else:
-        def match(a,b):return bool(a) and not b
-    if not isinstance(watch,(list,tuple)) or len(watch)>64 or type(history)!=int or not 0<=history<=10000:
-        raise ValidationError("Watch up to 64 signals with 0..10000 history records")
-    probes=Probes(sim,[name,*watch]);end=sim.time_ps+ticks(duration)
-    if end>MAX_TIME:raise ValidationError("Time overflow")
+    from .execution import check_max_events,mark_preflight
+    try:
+        check_max_events(max_events)
+        if not isinstance(condition,dict) or condition.get("op") not in (*OPS,"rising","falling","change"):
+            raise ValidationError("Condition requires signal and op: eq/ne/lt/le/gt/ge/rising/falling/change")
+        name=condition.get("signal")
+        if not isinstance(name,str) or not name:raise ValidationError("Condition requires a signal name")
+        op=condition["op"];prior=sim.peek(name)
+        if op in OPS:
+            if "value" not in condition:raise ValidationError(f"Condition op {op} requires value")
+            value=condition["value"]
+            if isinstance(value,str):
+                try:value=int(value,0) if type(prior)==int else float(value)
+                except ValueError as e:raise ValidationError("Invalid numeric condition literal") from e
+            if type(prior)==int and type(value)!=int:raise ValidationError("Digital conditions require an exact integer")
+            if type(value) not in (int,float):raise ValidationError("Condition value must be numeric")
+            if type(value) is float:_number(value,"condition")
+            def match(a,b):return OPS[op](b,value)
+        elif op=="change":
+            def match(a,b):return a!=b
+        elif op=="rising":
+            def match(a,b):return not a and bool(b)
+        else:
+            def match(a,b):return bool(a) and not b
+        if not isinstance(watch,(list,tuple)) or len(watch)>64 or type(history)!=int or not 0<=history<=10000:
+            raise ValidationError("Watch up to 64 signals with 0..10000 history records")
+        probes=Probes(sim,[name,*watch]);end=sim.time_ps+ticks(duration)
+        if end>MAX_TIME:raise ValidationError("Time overflow")
+        execution=Execution(sim,"reference",max_events,"condition")
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
     records=deque(maxlen=history);dropped=0;last=probes.row(sim)
     def append(row):
         nonlocal dropped
         if len(records)==history:dropped+=1
         records.append(row)
     append(last);hit=op in OPS and match(prior,prior)
-    with Execution(sim,"reference",max_events,"condition") as e:
+    with execution as e:
         while not hit and sim.time_ps<end:
             e.host_step(end)
             row=probes.row(sim)

@@ -7,7 +7,7 @@ import shutil
 import tempfile
 
 from .project import Project, ValidationError, manifest_path
-from .agent_graph import diagnose, differences, layout
+from .agent_graph import diagnose, differences, executable_identity, layout
 
 class EditError(ValidationError):
     def __init__(self,message,diagnostics,code="BATCH_FAILED"):
@@ -89,8 +89,11 @@ def apply(path,definition,*,base=None,create=None,dry_run=False,draft=False,poli
             raise EditError("Batch validation failed; project unchanged",validation["diagnostics"],"VALIDATION_FAILED")
         delta=differences(original,staged)
         added_files=sorted(f.relative_to(staged.root) for f in staged.root.rglob("*") if f.is_file() and f.relative_to(staged.root) not in existing) if file_ops else []
+        exec_before=executable_identity(original)["executable_identity"]
+        exec_after=executable_identity(staged)["executable_identity"]
         result={"applied":not dry_run,"dry_run":dry_run,"operations":len(ops),"revision_before":original.data["revision"],
-                "revision_after":original.data["revision"]+(not dry_run),"changes":delta,"files_added":[str(f) for f in added_files],"validation":validation}
+                "revision_after":original.data["revision"]+(not dry_run),"executable_changed":exec_before!=exec_after,
+                "changes":delta,"files_added":[f.as_posix() for f in added_files],"validation":validation}
         if not dry_run:
             if creating:
                 if dest.parent.exists():raise EditError("Project appeared during batch",[{"code":"STALE_PROJECT"}])

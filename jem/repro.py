@@ -26,18 +26,27 @@ def digest(value):
 def identity(project,policy=None):
     from .agent_graph import fingerprint
     from . import __version__
-    from .build import compiler_identity
+    from .build import command, compiler_identity
     root=Path(__file__).parent
     sources={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
              for p in sorted(root.rglob("*")) if p.is_file() and p.suffix in (".py",".c",".h")}
     return {"schema":1,"version":__version__,"project":fingerprint(project),
             "engine_sha256":digest(sources),"policy":policy or project.data.get("policy","advisory"),
             "host":{"machine":platform.machine(),"system":platform.system(),"python":platform.python_version(),
-                    "byteorder":sys.byteorder,"cc":os.environ.get("CC","cc"),"compiler_sha256":compiler_identity()},
+                    "byteorder":sys.byteorder,"cc":" ".join(command()),"compiler_sha256":compiler_identity()},
             "time_unit":"ps","real_format":"binary64"}
 
+def _executable_scope(ident):
+    if not isinstance(ident,dict):return ident
+    proj=ident.get("project")
+    if isinstance(proj,dict) and "executable_identity" in proj:
+        proj={"executable_identity":proj["executable_identity"],
+              "executable_sha256":proj.get("executable_sha256"),
+              "executable_files":proj.get("executable_files")}
+    return {**ident,"project":proj}
+
 def require_identity(expected,actual):
-    if expected!=actual:raise ValidationError("Run identity mismatch: project, source, policy, engine or host changed")
+    if _executable_scope(expected)!=_executable_scope(actual):raise ValidationError("Run identity mismatch: project, source, policy, engine or host changed")
 
 def write(path,kind,payload):
     path=Path(path)

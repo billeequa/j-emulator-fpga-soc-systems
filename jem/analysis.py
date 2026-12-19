@@ -203,6 +203,36 @@ def evaluate(config,rows):
     else:raise ValidationError("Unknown instrument mode")
     return out
 
+def _require_key(config, key, label=None):
+    if key not in config or not isinstance(config[key], str) or not config[key]:
+        raise ValidationError(f"{label or key} is required")
+    return config[key]
+
+def _check_signal_types(sim, config, b):
+    from .signals import split
+    mode = config.get("mode", "plot")
+    def node_info(expr):
+        if expr not in b:
+            return None
+        base, sel = split(b[expr])
+        n = sim.nodes[sim._id(base)]
+        width = sel[0] - sel[1] + 1 if sel else n["width"]
+        return n["type"], width, b[expr]
+    if mode == "uart":
+        info = node_info(config["expression"])
+        if info and (info[0] != "uint" or info[1] != 1):
+            raise ValidationError(f"UART expression {info[2]} must be a 1-bit digital signal")
+    elif mode == "spi":
+        for field in ("expression", "clock", "select"):
+            info = node_info(config[field])
+            if info and (info[0] != "uint" or info[1] != 1):
+                raise ValidationError(f"SPI {field} {info[2]} must be a 1-bit digital signal")
+    elif mode == "logic":
+        width = config.get("width", 8)
+        info = node_info(config["expression"])
+        if info and (info[0] != "uint" or info[1] > width):
+            raise ValidationError(f"Logic expression {info[2]} must be an unsigned digital signal up to {width} bits")
+
 def validate_acquisition(config,duration=None,period=None):
     """Reject invalid definitions and sample grids before advancing virtual time."""
     b=bindings(config);names=set(b)|{"time","time_ps"}
@@ -235,6 +265,7 @@ def validate_acquisition(config,duration=None,period=None):
         if config.get("window_function","rectangular") not in WINDOWS:raise ValidationError("Unknown FFT window")
     if mode=="tone":
         from .spectral import tone_grid
+        if "frequency" not in config:raise ValidationError("Tone mode requires frequency")
         tone_grid(config,dt,n)
     if mode=="scope":
         pre=config.get("pre",64);post=config.get("post",64);holdoff=config.get("holdoff",post+1 if type(post)==int else 0);maximum=config.get("max_segments",128)
@@ -249,10 +280,11 @@ def validate_acquisition(config,duration=None,period=None):
         limit(config)
         if mode=="uart":
             w=config.get("data_bits",8);p=config.get("parity","none");s=config.get("stop_bits",1)
-            if type(w)!=int or not 5<=w<=9 or p not in ("none","even","odd") or s not in (1,2) or ticks(config["bit_period"])<8*dt:raise ValidationError("Invalid UART framing or sample rate")
+            if "bit_period" not in config:raise ValidationError("UART requires bit_period")
+            if type(w)!=int or not 5<=w<=9 or p not in ("none","even","odd") or type(s)!=int or s not in (1,2) or ticks(config["bit_period"])<8*dt:raise ValidationError("Invalid UART framing or sample rate")
         else:
-            w=config.get("word_bits",8)
-            if type(w)!=int or not 1<=w<=64 or config.get("spi_mode",0) not in range(4) or type(config.get("msb_first",True))!=bool or config.get("select_active",0) not in (0,1):raise ValidationError("Invalid SPI framing")
+            w=config.get("word_bits",8);m=config.get("spi_mode",0);active=config.get("select_active",0)
+            if type(w)!=int or not 1<=w<=64 or type(m)!=int or m not in range(4) or type(config.get("msb_first",True))!=bool or type(active)!=int or active not in (0,1):raise ValidationError("Invalid SPI framing")
     if mode=="spectrogram":
         size=config.get("window",256);hop=config.get("hop",size//2 if type(size)==int else 0)
         if not power(size) or size>n or type(hop)!=int or hop<1 or ((n-size)//hop+1)*size>TRACE_CELLS:
@@ -269,35 +301,46 @@ def validate_acquisition(config,duration=None,period=None):
             raise ValidationError("Plot requires 1..32 bounded traces")
         Expression(config.get("x","time"),names)
         for tr in traces:
-            Expression(tr["expression"],names)
+            if not isinstance(tr,dict):raise ValidationError("Each trace must be an object")
+            Expression(_require_key(tr,"expression","trace expression"),names)
             if tr.get("transform") not in (None,"unwrap","integral","derivative"):raise ValidationError("Unknown trace transform")
     else:
-        Expression(config.get("expression",next(iter(b))) if mode in ("spectrum","transfer","spectrogram","psd","network") else config["expression"],names)
+        expr=config.get("expression",next(iter(b))) if mode in ("spectrum","transfer","spectrogram","psd","network") else _require_key(config,"expression")
+        Expression(expr,names)
         if config.get("imaginary"):Expression(config["imaginary"],names)
-        if mode in ("transfer","delay","latency","network","tone") or mode=="iq" and "reference" in config:Expression(config["reference"],names)
+        if mode in ("transfer","delay","latency","network","tone") or mode=="iq" and "reference" in config:Expression(_require_key(config,"reference"),names)
         if mode=="iq":
-            Expression(config["imaginary"],names)
-            if "reference" in config:Expression(config["reference_imaginary"],names)
+            Expression(_require_key(config,"imaginary"),names)
+            if "reference" in config:Expression(_require_key(config,"reference_imaginary"),names)
         if mode in ("network","tone") and config.get("reference_imaginary"):Expression(config["reference_imaginary"],names)
-        if mode=="scope":Expression(config["trigger"],names)
+        if mode=="scope":Expression(_require_key(config,"trigger"),names)
         if mode=="spi":
-            Expression(config["clock"],names);Expression(config["select"],names)
+            Expression(_require_key(config,"clock"),names);Expression(_require_key(config,"select"),names)
         if mode=="latency":
             from .project import _number
             _number(config.get("threshold",.5),"threshold")
     return duration,dt
 
 def acquire(sim,config,duration=None,period=None,max_events=100000):
-    b=bindings(config)
-    duration,dt=validate_acquisition(config,duration,period)
-    from .measurement import validate_decode,check_decode
-    check_decode(sim,b,validate_decode(config,b))
+    from .execution import Probes,check_max_events,mark_preflight
+    from .project import MAX_TIME
+    try:
+        check_max_events(max_events)
+        b=bindings(config)
+        duration,dt=validate_acquisition(config,duration,period)
+        if sim.time_ps+duration>MAX_TIME:raise ValidationError("Time overflow")
+        Probes(sim,list(dict.fromkeys(b.values())))
+        from .measurement import validate_decode,check_decode
+        check_decode(sim,b,validate_decode(config,b))
+        _check_signal_types(sim,config,b)
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
     trace=sim.run(duration,list(dict.fromkeys(b.values())),sample_period=dt,max_events=max_events)
     try:return trace,evaluate(config,trace)
     except ValidationError as e:
         # A signal-dependent error can only be discovered after acquisition.
         # Preserve the successful capture and report the committed virtual time.
         e.acquired_trace=trace
-        e.details={**sim.last_run,"phase":"analysis","termination":"error",
+        e.details={**sim.last_run,"phase":"analysis","termination":"error","category":"error",
                    "acquired_samples":len(trace),"capture_completed":True}
         raise

@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_benchmarks:
+        description: "Run synthetic native and hybrid performance benchmarks"
+        type: boolean
+        default: false
+
+jobs:
+  verify-linux:
+    name: Linux (${{ matrix.python-version }}, ${{ matrix.cc }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.11"
+            cc: gcc
+          - python-version: "3.12"
+            cc: gcc
+          - python-version: "3.13"
+            cc: gcc
+          - python-version: "3.12"
+            cc: clang
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Check compiler
+        run: ${{ matrix.cc }} --version
+      - name: Run unit, digital correctness, and acceptance tests
+        run: python -m unittest discover -s tests -q
+      - name: Run independent numerical accuracy checks
+        run: python -m jem accuracy
+      - name: Verify extended reference fixture
+        run: python -m jem verify examples/extended examples/extended/experiments/reference.json
+      - name: Run fixed-point closed-loop control experiment
+        run: python -m jem experiment examples/control_loop examples/control_loop/experiments/compare.json --trust
+      - name: Verify streaming DSP spectral reference
+        run: PYTHONPATH=. python examples/streaming_dsp/experiments/reference.py
+      - name: Verify pulsed I/Q controller integration
+        run: PYTHONPATH=. python examples/pulsed_iq/experiments/verify.py
+      - name: Check browser JavaScript syntax
+        if: matrix.python-version == '3.12' && matrix.cc == 'gcc'
+        run: node --check jem/web/app.js
+
+  verify-windows:
+    name: Windows (Python 3.12, gcc)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check compiler
+        shell: pwsh
+        run: gcc --version
+      - name: Run unit, digital correctness, and acceptance tests
+        shell: pwsh
+        run: python -m unittest discover -s tests -q
+      - name: Run independent numerical accuracy checks
+        shell: pwsh
+        run: python -m jem accuracy
+      - name: Verify extended reference fixture
+        shell: pwsh
+        run: python -m jem verify examples/extended examples/extended/experiments/reference.json
+      - name: Run fixed-point closed-loop control experiment
+        shell: pwsh
+        run: python -m jem experiment examples/control_loop examples/control_loop/experiments/compare.json --trust
+      - name: Verify streaming DSP spectral reference
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "."
+          python examples/streaming_dsp/experiments/reference.py
+      - name: Verify pulsed I/Q controller integration
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "."
+          python examples/pulsed_iq/experiments/verify.py
+
+  benchmarks:
+    name: Synthetic benchmarks (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Native execution benchmark
+        run: python -m jem benchmark --cycles 50000 --repeats 3
+      - name: Hybrid mixed-domain benchmark
+        run: python -m jem benchmark-mixed --cycles 50000 --repeats 3

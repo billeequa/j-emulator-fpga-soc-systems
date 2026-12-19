@@ -188,7 +188,8 @@ def main(argv=None):
                 else:
                     before=Project(p.path,p.data);g.layout(p)
                     if not a.dry_run:p.save()
-                    result={"applied":not a.dry_run,"changes":g.differences(before,p),"revision":p.data["revision"]}
+                    exec_changed=g.executable_identity(before)["executable_identity"]!=g.executable_identity(p)["executable_identity"]
+                    result={"applied":not a.dry_run,"executable_changed":exec_changed,"changes":g.differences(before,p),"revision":p.data["revision"]}
             elif a.command=="stream":
                 with p.build(trust=a.trust) as sim:
                     if a.restore:sim.restore_checkpoint(a.restore)
@@ -343,9 +344,21 @@ def main(argv=None):
                 result={"name":result.get("name"),"revision":result["revision"],"nodes":len(result["nodes"]),"connections":len(result["connections"])}
             elif a.command=="run":
                 result.pop("trace",None);result.pop("final",None)
-        print(json.dumps({"schema":1,"ok":exit_code==0,"result":result},allow_nan=False)); return exit_code
+        payload={"schema":1,"ok":exit_code==0,"result":result}
+        if exit_code==1:
+            if a.command in ("diagnose","connect","retarget"):
+                payload["code"]="DIAGNOSTIC_FAILED"
+                payload["category"]="rejected"
+            elif a.command=="until" or (a.command=="call" and isinstance(result,dict) and result.get("matched") is False):
+                payload["code"]="CONDITION_UNFULFILLED"
+                payload["category"]="assertion_failed"
+            else:
+                payload["code"]="ASSERTION_FAILED"
+                payload["category"]="assertion_failed"
+        print(json.dumps(payload,allow_nan=False)); return exit_code
     except (ValidationError,ValueError,OSError,KeyError,TypeError) as e:
         result={"schema":1,"ok":False,"error":str(e),"code":getattr(e,"code","INVALID_REQUEST")}
+        if hasattr(e,"category"):result["category"]=e.category
         if hasattr(e,"diagnostics"):result["diagnostics"]=e.diagnostics
         if hasattr(e,"details"):result["execution"]=e.details
         print(json.dumps(result)); return 2

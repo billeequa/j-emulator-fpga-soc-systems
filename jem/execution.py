@@ -16,7 +16,45 @@ class NodeProfile(ct.Structure):
     _fields_=[("calls",U),("samples",U),("wall_ns",U)]
 
 class ExecutionLimit(ValidationError):
-    pass
+    code="EXECUTION_LIMIT"
+    category="limit"
+
+class CallbackError(ValidationError):
+    code="CALLBACK_ERROR"
+    category="callback_error"
+
+class RuntimeNumericError(ValidationError):
+    code="NUMERIC_ERROR"
+    category="runtime_error"
+
+class PreflightError(ValidationError):
+    code="PREFLIGHT_REJECTED"
+    category="rejected"
+
+def mark_preflight(exc, sim, code="PREFLIGHT_REJECTED"):
+    """Attach structured preflight metadata without altering virtual time."""
+    if not hasattr(exc, "code"):
+        exc.code = code
+    if not hasattr(exc, "category"):
+        exc.category = "rejected"
+    if not hasattr(exc, "details"):
+        t = sim.time_ps if getattr(sim, "handle", None) else 0
+        exc.details = {
+            "phase": "preflight",
+            "termination": "rejected",
+            "category": "rejected",
+            "start_time_ps": t,
+            "end_time_ps": t,
+            "events": 0,
+            "edges": 0,
+            "samples": 0,
+        }
+    return exc
+
+def check_max_events(max_events):
+    if type(max_events)!=int or not 1<=max_events<=10**9:
+        raise PreflightError("max_events must be 1..1000000000")
+    return max_events
 
 class Probes:
     def __init__(self,sim,names):
@@ -55,7 +93,7 @@ def select_engine(sim,requested):
 
 class Execution:
     def __init__(self,sim,engine,max_events,mode):
-        if type(max_events)!=int or not 1<=max_events<=10**9:raise ValidationError("max_events must be 1..1000000000")
+        check_max_events(max_events)
         self.sim=sim;self.engine,reasons=select_engine(sim,engine);self.budget=max_events
         self.start=time.perf_counter()
         self.report={"engine":self.engine,"requested_engine":engine,"fallback_reasons":reasons,"mode":mode,
@@ -65,11 +103,17 @@ class Execution:
         self.sim.lib.jem_incremental(self.sim.handle,int(self.engine!="reference"))
         return self
     def __exit__(self,typ,val,tb):
+        category="completed" if typ is None else getattr(val,"category","error")
+        termination="completed" if typ is None else "limit" if isinstance(val,ExecutionLimit) else "error"
+        phase="completed" if typ is None else "callback" if isinstance(val,CallbackError) else "execution"
         self.report.update(end_time_ps=self.sim.time_ps,wall_seconds=time.perf_counter()-self.start,
-                           termination="completed" if typ is None else "limit" if isinstance(val,ExecutionLimit) else "error")
+                           phase=phase,termination=termination,category=category)
         self.sim.last_run=dict(self.report)
         self.sim.lib.jem_incremental(self.sim.handle,1)
-        if isinstance(val,ValidationError):val.details=self.sim.last_run
+        if isinstance(val,ValidationError):
+            if not hasattr(val,"code"):val.code="EXECUTION_ERROR"
+            if not hasattr(val,"category"):val.category=category
+            val.details=self.sim.last_run
     def remaining(self):
         left=self.budget-self.report["events"]
         if left<=0:raise ExecutionLimit("Event limit reached; increase max_events or shorten the run")
@@ -114,17 +158,21 @@ class Execution:
             else:self.host_step(end)
 
 def run(sim,duration,probes,max_events,sample_period,trace,engine,max_samples):
-    start=sim.time_ps;end=start+ticks(duration)
-    if end>MAX_TIME:raise ValidationError("Time overflow")
-    dt=ticks(sample_period) if sample_period is not None else None
-    if dt==0:raise ValidationError("Sample period must be positive")
-    if not trace and dt is not None:raise ValidationError("sample_period requires tracing")
-    if type(max_samples)!=int or max_samples<1:raise ValidationError("max_samples must be positive")
-    signals=Probes(sim,[*sim.ids,*sim.aliases] if probes is None else probes) if trace else None
-    cap=min(max_samples,TRACE_CELLS//(1+len(signals.specs))) if trace else 0
-    if trace and cap<1:raise ValidationError("Trace too wide; select fewer probes")
+    try:
+        start=sim.time_ps;end=start+ticks(duration)
+        if end>MAX_TIME:raise PreflightError("Time overflow")
+        dt=ticks(sample_period) if sample_period is not None else None
+        if dt==0:raise PreflightError("Sample period must be positive")
+        if not trace and dt is not None:raise PreflightError("sample_period requires tracing")
+        if type(max_samples)!=int or max_samples<1:raise PreflightError("max_samples must be positive")
+        signals=Probes(sim,[*sim.ids,*sim.aliases] if probes is None else probes) if trace else None
+        cap=min(max_samples,TRACE_CELLS//(1+len(signals.specs))) if trace else 0
+        if trace and cap<1:raise PreflightError("Trace too wide; select fewer probes")
+        execution=Execution(sim,engine,max_events,"duration")
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
     rows=[]
-    with Execution(sim,engine,max_events,"duration") as e:
+    with execution as e:
         e.report.update(requested_end_ps=end,sample_period_ps=dt,trace_enabled=trace,max_samples=cap)
         if not trace:e.advance(end);return rows
         rows.append(signals.row(sim));e.report["samples"]=1
@@ -141,10 +189,15 @@ def run(sim,duration,probes,max_events,sample_period,trace,engine,max_samples):
     return rows
 
 def step(sim,clock,edges,max_events,engine):
-    i=sim._id(clock)
-    if sim.nodes[i]["kind"]!="clock" or type(edges)!=int or not 1<=edges<=max_events:
-        raise ValidationError("Select a clock and positive bounded edge count")
-    with Execution(sim,engine,max_events,"clock") as e:
+    try:
+        i=sim._id(clock)
+        check_max_events(max_events)
+        if sim.nodes[i]["kind"]!="clock" or type(edges)!=int or not 1<=edges<=max_events:
+            raise PreflightError("Select a clock and positive bounded edge count")
+        execution=Execution(sim,engine,max_events,"clock")
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
+    with execution as e:
         e.report.update(clock=clock,requested_edges=edges)
         while e.report["edges"]<edges:
             if e.engine!="reference":e.batch(MAX_TIME,clock=i,edges=edges-e.report["edges"])

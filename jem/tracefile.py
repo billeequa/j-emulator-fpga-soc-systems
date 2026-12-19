@@ -51,29 +51,33 @@ def acquire(sim,path,duration,probes,*,sample_period=None,max_events=1_000_000,m
     sample or model error. On I/O failure no artifact is promised. Recording
     and streaming are separate modes (streaming has durable side effects).
     """
-    if sim.journal is not None:raise ValidationError("Streaming requires a normal non-recording simulation")
-    if not isinstance(probes,(list,tuple)) or not probes or not all(isinstance(p,str) for p in probes):raise ValidationError("Streaming requires explicit named probes")
-    specs,fields=_fields(sim,probes);layout=_layout(fields)
-    start=sim.time_ps;end=start+ticks(duration)
-    if end>MAX_TIME:raise ValidationError("Time overflow")
-    dt=ticks(sample_period) if sample_period is not None else None
-    if dt==0:raise ValidationError("Sample period must be positive")
-    if type(max_samples)!=int or not 1<=max_samples<=MAX_SAMPLES:raise ValidationError("Streaming sample limit must be 1..100000000")
-    if type(max_bytes)!=int or not 4096<=max_bytes<=MAX_BYTES:raise ValidationError("Streaming byte limit must be 4096..16 GiB")
-    if history_limit is not None and (type(history_limit)!=int or not 0<=history_limit<=100000):raise ValidationError("History limit must be 0..100000")
-    header={"schema":1,"format":"jemtrace","byte_order":"little","timestamp_unit":"ps","signals":fields,
-            "origin_ps":start,"requested_end_ps":end,"sample_period_ps":dt,
-            "identity":{"version":sim.identity["version"],"project":sim.identity["project"],"engine_sha256":sim.identity["engine_sha256"]}}
-    raw=_json(header);prefix=MAGIC+struct.pack("<I",len(raw))+raw
-    # Reserve a bounded footer (execution details are deliberately compact).
-    reserve=2048
-    cap=min(max_samples,(max_bytes-len(prefix)-reserve)//layout.size)
-    if cap<1:raise ValidationError("Trace byte budget too small for metadata and one sample")
-    if dt is not None and 1+(end-start+dt-1)//dt>cap:
-        raise ValidationError("Requested sample grid exceeds streaming sample/byte limit")
-    path=Path(path)
-    if path.exists() and not overwrite:raise ValidationError("Trace already exists; choose a new name or explicitly overwrite")
-    e=Execution(sim,engine,max_events,"stream")
+    from .execution import mark_preflight
+    try:
+        if sim.journal is not None:raise ValidationError("Streaming requires a normal non-recording simulation")
+        if not isinstance(probes,(list,tuple)) or not probes or not all(isinstance(p,str) for p in probes):raise ValidationError("Streaming requires explicit named probes")
+        specs,fields=_fields(sim,probes);layout=_layout(fields)
+        start=sim.time_ps;end=start+ticks(duration)
+        if end>MAX_TIME:raise ValidationError("Time overflow")
+        dt=ticks(sample_period) if sample_period is not None else None
+        if dt==0:raise ValidationError("Sample period must be positive")
+        if type(max_samples)!=int or not 1<=max_samples<=MAX_SAMPLES:raise ValidationError("Streaming sample limit must be 1..100000000")
+        if type(max_bytes)!=int or not 4096<=max_bytes<=MAX_BYTES:raise ValidationError("Streaming byte limit must be 4096..16 GiB")
+        if history_limit is not None and (type(history_limit)!=int or not 0<=history_limit<=100000):raise ValidationError("History limit must be 0..100000")
+        header={"schema":1,"format":"jemtrace","byte_order":"little","timestamp_unit":"ps","signals":fields,
+                "origin_ps":start,"requested_end_ps":end,"sample_period_ps":dt,
+                "identity":{"version":sim.identity["version"],"project":sim.identity["project"],"engine_sha256":sim.identity["engine_sha256"]}}
+        raw=_json(header);prefix=MAGIC+struct.pack("<I",len(raw))+raw
+        # Reserve a bounded footer (execution details are deliberately compact).
+        reserve=2048
+        cap=min(max_samples,(max_bytes-len(prefix)-reserve)//layout.size)
+        if cap<1:raise ValidationError("Trace byte budget too small for metadata and one sample")
+        if dt is not None and 1+(end-start+dt-1)//dt>cap:
+            raise ValidationError("Requested sample grid exceeds streaming sample/byte limit")
+        path=Path(path)
+        if path.exists() and not overwrite:raise ValidationError("Trace already exists; choose a new name or explicitly overwrite")
+        e=Execution(sim,engine,max_events,"stream")
+    except ValidationError as exc:
+        raise mark_preflight(exc,sim) from None
     path.parent.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(prefix=".jemtrace-",dir=path.parent)
     count=0;last=None;status=None

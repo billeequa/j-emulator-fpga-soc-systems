@@ -1,4 +1,4 @@
-# J-Emulator agent guide (v0.8.5)
+# J-Emulator agent guide (v0.8.6)
 
 This is the entry point for CLI agents developing a saved project. Run `python -m jem agent-guide --text` for this document; `python -m jem agent-guide --commands` adds live CLI usage and flags in JSON. `python -m jem --version` identifies the installed release. No proprietary simulators or third-party packages are needed.
 
@@ -32,8 +32,8 @@ Normal CLI responses are one versioned JSON object, not human-oriented logs.
 | Situation | Exit | Response |
 |---|---:|---|
 | Success | 0 | `{"schema":1,"ok":true,"result":{...}}` |
-| Verification/measurement fails or diagnostic/preflight rejects | 1 | `ok:false` with a structured `result` including passed/valid/compatible and diagnostics or measurements |
-| Invalid request, failed final batch validation, I/O/runtime error | 2 | `{"schema":1,"ok":false,"error":"...","code":"..."}`; diagnostics/execution when available |
+| Verification/measurement fails, wait unfulfilled, or diagnostic/dry-run rejects | 1 | `ok:false`, `code` (`ASSERTION_FAILED`, `CONDITION_UNFULFILLED`, or `DIAGNOSTIC_FAILED`), `category`, and structured `result` |
+| Invalid request, preflight rejection, execution limit, callback/numeric error, or I/O error | 2 | `{"schema":1,"ok":false,"error":"...","code":"...","category":"..."}`; `diagnostics`/`execution` when available |
 | Long-running server | — | Readiness line on stdout; use its local API until stopped |
 
 Argparse syntax errors use its standard usage message and exit 2. Do not assume a failed response means virtual time stayed unchanged: invalid preflight should not advance time, but event limits and runtime failures can leave a partially advanced simulation. Inspect `execution.end_time_ps` where available. A successful transport response from a session can contain a failed engineering measurement (`result.passed:false`); evaluate both. Browser JSON converts integers beyond JavaScript's exact integer range to decimal strings; CLI session calls retain lossless JSON integers. Explicit raw integers/literal strings are appropriate for wide registers.
@@ -92,7 +92,7 @@ Accepted operations:
 | `suggest PROJECT INPUT` | Candidate exact-type outputs, total count; no implicit CDC or wiring changes. |
 | `diagnose PROJECT [--policy strict]` | `valid`, structured `diagnostics[{code,message,severity,...}]`, total/omitted count, resources and limits if valid. Local draft issues plus authoritative elaboration error. |
 | `check PROJECT`, `resources PROJECT` | Detailed clocks, solver choices, model limits, component/device resource allocations, fixed and stream schedules, aliases, warnings. |
-| `fingerprint PROJECT` | SHA-256 of saved graph and authored source/config files (not external/runtime state). |
+| `fingerprint PROJECT` | Authoring (`authoring_identity`, `project_sha256`, `authored_files`) and executable (`executable_identity`, `executable_sha256`, `executable_files`) SHA-256 digests; layout-only edits leave `executable_identity` unchanged. |
 | `diff PROJECT OTHER [--sources]` | Node additions/removals and parameter/position field differences, wiring additions/removals, changed buses/devices; optional authored file hashes. |
 | `layout PROJECT --dry-run` | Proposed deterministic workspace layout. Omit dry run to save; placement is schematic only. |
 
@@ -148,7 +148,7 @@ python -m jem call run --port 8765 --args '{"duration":"1us","probes":["count"],
 python -m jem call peek --port 8765 --args '{"signals":["count"]}'
 ```
 
-Open http://127.0.0.1:8765 to operate the same simulation. Session actions: `state` (compact optional), `peek`, `set` (id/value), `run`, `step`, `registers`, `transact`, `measure` (definition, last_capture optional), `plot_run`, `plot_analyze`, `reset`, `block`, `inspect`, `signals`, `trace_path`, `diagnose`, `suggest`, `connection`, `apply` and bounded sequential `batch` (`{"actions":[{"action":"peek","args":{"signals":["count"]}}]}`). Batch session runs are sequential, not reversible; a failed later action does not undo earlier time advancement. Structural edits reset the simulation. Browser refresh obtains the updated saved graph; a CLI agent should not overwrite a stale GUI revision. For a headless existing JSON-lines endpoint use `serve-tcp` and `jem.tcp.ControlClient` (independent simulator, limited frame sizes); it also supports compact run, measure, block and signal search.
+Open http://127.0.0.1:8765 to operate the same simulation. Session actions: `state` (compact optional), `peek`, `set` (id/value), `run`, `step`, `registers`, `transact`, `measure` (definition, last_capture optional), `plot_run`, `plot_analyze`, `reset`, `block`, `inspect`, `signals`, `trace_path`, `diagnose`, `suggest`, `connection`, `apply` and bounded sequential `batch` (`{"actions":[{"action":"peek","args":{"signals":["count"]}}]}`). Batch session runs are sequential, not reversible; a failed later action does not undo earlier time advancement. Presentation-only layout saves increment revision without resetting an identical running simulation; executable graph or external on-disk source edits invalidate the session and report `stale_reason` / `invalidated_previous_session`. Browser refresh obtains the updated saved graph; a CLI agent should not overwrite a stale GUI revision. For a headless existing JSON-lines endpoint use `serve-tcp` and `jem.tcp.ControlClient` (independent simulator, limited frame sizes); it also supports compact run, measure, block and signal search.
 
 Optional `experiments/services.json` lists explicitly trusted independent Python programs:
 
@@ -218,4 +218,4 @@ unobserved physical behavior.
 
 ## Boundaries
 
-v0.8.4 expands instrumentation and acquisition, not supported HDL or physical models. Full ARM emulation, compiled multirate reductions, general live distributed checkpoints, unbounded or asynchronous capture, placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.
+v0.8.6 hardens correctness, identity separation, preflight diagnostics, acceptance-test coverage (A01–A13), and release CI, not supported HDL or physical models. Full ARM emulation, declarative register banks/multi-IRQ/board startup (v0.9.0), hierarchical HDL elaboration (v0.9.1), parameterized generated hierarchy (v0.9.2), compiled multirate reductions, general live distributed checkpoints, unbounded or asynchronous capture, placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.

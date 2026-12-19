@@ -29,9 +29,16 @@ ENV_KEYS=("PATH","CPATH","C_INCLUDE_PATH","CPLUS_INCLUDE_PATH","LIBRARY_PATH","C
 def sha(data):return hashlib.sha256(data).hexdigest()
 
 def command():
-    compiler=shlex.split(os.environ.get("CC","cc"))
-    if not compiler:raise ValidationError("CC is empty")
-    return compiler
+    raw=os.environ.get("CC")
+    if raw is not None:
+        compiler=shlex.split(raw,posix=os.name!="nt")
+        if os.name=="nt":
+            compiler=[p[1:-1] if len(p)>=2 and p[0]==p[-1] and p[0] in "\"'" else p for p in compiler]
+        if not compiler:raise ValidationError("CC is empty")
+        return compiler
+    for candidate in ("cc","gcc","clang"):
+        if shutil.which(candidate):return [candidate]
+    return ["cc"]
 
 def invoke(args):
     try:return subprocess.run(args,capture_output=True,timeout=60)

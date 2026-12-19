@@ -160,13 +160,13 @@ def emit(tree,refs,context=0,sign_context=None):
         op,a=arg
         return mask(f"{op}({emit(a,refs,0 if op=='!' else w,None if op=='!' else sign)})",w)
     op,a,b=arg
-    if op in ("&&","||"):return f"(({emit(a,refs)}) {op} ({emit(b,refs)}))"
+    if op in ("&&","||"):return f"((uint64_t)(({emit(a,refs)}) {op} ({emit(b,refs)})))"
     if op in BOOL:
         size=max(a[1],b[1]);both=signed(a) and signed(b)
         av,bv=emit(a,refs,size,both),emit(b,refs,size,both)
         if both and op in ("<",">","<=",">="):
             flip=f"UINT64_C({1<<(size-1)})";av=f"(({av}) ^ {flip})";bv=f"(({bv}) ^ {flip})"
-        return f"(({av}) {op} ({bv}))"
+        return f"((uint64_t)(({av}) {op} ({bv})))"
     if op in SHIFT:
         if op==">>>" and sign:return mask(f"jem_sra({emit(a,refs,w,sign)}, {emit(b,refs)}, {w})",w)
         return mask(f"jem_shift({emit(a,refs,w,sign)}, {emit(b,refs)}, {int(op in ('>>','>>>'))})",w)

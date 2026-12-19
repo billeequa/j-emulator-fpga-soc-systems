@@ -2,11 +2,11 @@
 
 JEFSS ("Jeeves") is a lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.8.5 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.8.6 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
-Requirements: Python 3.11+, a C11 compiler (`cc` or `CC`), and optionally a modern browser. No pip packages, vendor tools, JavaScript build process, or external simulators. Tested on Linux with GCC and Python 3.12; WSL is suggested for Windows.
+Requirements: Python 3.11+, a C11 compiler (`CC`, or `cc`/`gcc`/`clang` on `PATH`), and optionally a modern browser. No pip packages, vendor tools, JavaScript build process, or external simulators. Tested on Linux (GCC/Clang) and Windows (MinGW GCC).
 
 ```sh
 git clone https://github.com/billeequa/j-emulator-fpga-soc-systems.git

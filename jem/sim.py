@@ -299,9 +299,13 @@ class Simulation:
                 return 0
         return signature(self._profile_callback(n,invoke))
     def _check(self):
-        if self.errors: raise ValidationError(self.errors[0])
+        from .execution import CallbackError, RuntimeNumericError
+        if self.errors: raise CallbackError(self.errors[0])
         bad=self.lib.jem_bad(self.handle)
-        if bad<len(self.nodes):raise ValidationError(f"{self.nodes[bad]['id']}: nonfinite numeric result at {self.lib.jem_bad_time(self.handle)}ps")
+        if bad<len(self.nodes):
+            node=self.nodes[bad]
+            cls=CallbackError if node["kind"] in PLUGINS|{"tcp_component","tcp_processor"} else RuntimeNumericError
+            raise cls(f"{node['id']}: nonfinite numeric result at {self.lib.jem_bad_time(self.handle)}ps")
     def _id(self,id):
         id=self.aliases.get(id,id).removesuffix(".out")
         if id not in self.ids: raise ValidationError(f"Unknown signal {id}")
