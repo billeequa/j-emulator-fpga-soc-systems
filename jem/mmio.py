@@ -62,6 +62,7 @@ class BusRuntime:
         self.buses=buses
         self.queue={b:deque() for b in buses}
         self.log=[]
+        self.log_limit=100000
         self.dropped=0
     def submit(self,request,time_ps):
         q=self.queue[request.bus]
@@ -103,7 +104,7 @@ class BusRuntime:
                 status,data=self.access(bus,request.op,request.address,request.value,peek,write)
                 record={"time_ps":time_ps,"issuer":request.issuer,"bus":bus,"operation":request.op,
                         "address":request.address,"value":request.value,"status":status,"result":data}
-                if len(self.log)<100000:self.log.append(record)
+                if len(self.log)<self.log_limit:self.log.append(record)
                 else:self.dropped+=1
                 results.append((request.issuer,status,data))
         return results

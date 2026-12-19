@@ -95,7 +95,7 @@ $("plotLoad").onclick=()=>task(async()=>{const name=$("plotSelect").value;if(!na
 $("plotSave").onclick=()=>task(async()=>{await api("plot_save",{name:$("plotName").value,definition:plotConfig()});await plotList();status("Plot saved")});
 $("plotBind").onclick=()=>task(async()=>{const config=plotConfig(),signal=$("plotSignal").value;if(!signal)return;config.bindings??={};config.traces??=[];let n=0;while("s"+n in config.bindings)n++;const alias="s"+n;config.bindings[alias]=signal;config.traces.push({label:signal,expression:alias});$("plotDefinition").value=JSON.stringify(config,null,2)});
 function showMath(result){
-  mathResult=result;mathZoom=null;mathCursor=null;mathExtent=null;$("plotCursor").textContent="";const summary={mode:result.mode,delay:result.delay,peak:result.peak,metrics:result.series.map(s=>({label:s.label,...s.metrics}))};
+  mathResult=result;mathZoom=null;mathCursor=null;mathExtent=null;$("plotCursor").textContent="";const select=$("plotSeries");select.replaceChildren(new Option("All series","all"),...result.series.map((s,i)=>new Option(s.label,String(i))));if(["network","tone","logic","spi"].includes(result.mode))select.value="0";const summary={mode:result.mode,delay:result.delay,peak:result.peak,iq:result.iq,tone:result.tone,protocol:result.protocol,segments:result.segments,integrated_power:result.integrated_power,window_function:result.window_function,metrics:result.series.map(s=>({label:s.label,unit:s.unit,...s.metrics}))};
   $("plotMetrics").textContent=JSON.stringify(summary,null,2);drawMath();
 }
 $("plotAcquire").onclick=()=>task(async()=>{if(scope)throw Error("Return to project");await save();const definition=plotConfig();const r=await api("plot_run",{definition,duration:definition.duration??$("duration").value,sample_period:definition.sample_period??($("samplePeriod").value||null),trust:$("trust").checked});values=r.final.values;time=r.final.time_ps;showMath(r.plot);graph();signals();status("Instrument capture complete")});
@@ -111,7 +111,7 @@ function drawMath(){
     for(let j=0;j<z.length;j++)for(let k=0;k<z[j].length;k++){const v=max?z[j][k]/max:0;ctx.fillStyle=`rgb(${Math.round(v*255)},${Math.round(v*210)},${Math.round(40+100*v)})`;ctx.fillRect(l+j*(rr-l)/z.length,b-(k+1)*(b-t)/z[j].length,Math.ceil((rr-l)/z.length),Math.ceil((b-t)/z[j].length))}
     ctx.fillStyle="#b9c5d1";const xx=hm.time_s||hm.x,yy=hm.frequency_hz||hm.y;ctx.fillText((hm.x_label||"Time (s)")+" · "+xx[0]+" … "+xx.at(-1),l,h-12);ctx.fillText((hm.y_label||"Frequency (Hz)")+" · "+yy[0]+" … "+yy.at(-1),l,15);return
   }
-  const series=mathResult.series;if(!series.length)return;
+  const choice=$("plotSeries").value;const series=choice==="all"?mathResult.series:mathResult.series.filter((_,i)=>String(i)===choice);if(!series.length)return;
   let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
   for(const s of series){for(const x of s.x){xmin=Math.min(xmin,Number(x));xmax=Math.max(xmax,Number(x))}for(const y of s.y){ymin=Math.min(ymin,Number(y));ymax=Math.max(ymax,Number(y))}}
   if(!Number.isFinite(xmin)||!Number.isFinite(ymin))return;
@@ -124,7 +124,7 @@ function drawMath(){
   ctx.fillText(xmin.toPrecision(4),l,h-28);ctx.textAlign="right";ctx.fillText(xmax.toPrecision(4),rr,h-28);ctx.textAlign="center";ctx.fillText(mathResult.x_label||"X",(l+rr)/2,h-8);ctx.textAlign="left";
   const colors=["#76e1bd","#84c6ff","#efb46e","#bd9cfa","#f595a8"];let legend=l;
   for(const [i,s] of series.entries()){ctx.strokeStyle=ctx.fillStyle=colors[i%colors.length];ctx.fillText(s.label,legend,14);legend+=ctx.measureText(s.label).width+15;ctx.save();ctx.beginPath();ctx.rect(l,t,rr-l,b-t);ctx.clip();ctx.beginPath();
-    for(let j=0;j<s.x.length;j++){const x=fx(s.x[j]),y=fy(s.y[j]);if(j===0)ctx.moveTo(x,y);else{if(s.style==="step")ctx.lineTo(x,fy(s.y[j-1]));ctx.lineTo(x,y)}}ctx.stroke();ctx.restore()}
+    for(let j=0;j<s.x.length;j++){const x=fx(s.x[j]),y=fy(s.y[j]);if(s.style==="points"){ctx.fillRect(x-1,y-1,2,2);continue}if(j===0)ctx.moveTo(x,y);else{if(s.style==="step")ctx.lineTo(x,fy(s.y[j-1]));ctx.lineTo(x,y)}}ctx.stroke();ctx.restore()}
   if(mathCursor!=null&&mathCursor>=xmin&&mathCursor<=xmax){const x=fx(mathCursor);ctx.strokeStyle="#c5cbd2";ctx.beginPath();ctx.moveTo(x,t);ctx.lineTo(x,b);ctx.stroke();ctx.fillStyle="#c5cbd2";const lines=series.map(s=>{let j=0;for(let k=1;k<s.x.length;k++)if(Math.abs(s.x[k]-mathCursor)<Math.abs(s.x[j]-mathCursor))j=k;return s.label+": "+Number(s.y[j]).toPrecision(6)});$("plotCursor").textContent="X: "+mathCursor.toPrecision(6)+" · "+lines.join(" · ")}
 }
 window.addEventListener("resize",drawMath);
@@ -148,3 +148,11 @@ $("debugRestore").onclick=()=>task(()=>debugAction("checkpoint_restore",{name:$(
 $("recordStart").onclick=()=>task(async()=>{if(confirm("Reset simulation and start a new recording?"))await debugAction("record_start",{reset:true},true)});
 $("recordSave").onclick=()=>task(()=>debugAction("record_save",{name:$("debugName").value}));
 $("manifestSave").onclick=()=>task(()=>debugAction("run_manifest",{name:$("debugName").value}));
+
+$("plotSeries").onchange=()=>{mathZoom=null;mathCursor=null;drawMath()};
+async function traceList(){const r=await api("trace_list",{});$("traceSelect").replaceChildren(...r.names.map(n=>new Option(n,n)))}
+$("traceRefresh").onclick=()=>task(traceList);
+function traceArgs(){const name=$("traceSelect").value;if(!name)throw Error("Select a saved trace");const offset=Number($("traceOffset").value),raw=$("traceCount").value.trim(),count=raw?Number(raw):null;if(!Number.isSafeInteger(offset)||offset<0||count!==null&&(!Number.isSafeInteger(count)||count<1))throw Error("Invalid row window");return {name,offset,count}}
+$("streamAcquire").onclick=()=>task(async()=>{if(scope)throw Error("Return to project");await save();const config=plotConfig(),probes=[...new Set(Object.values(config.bindings||{}))];if(!probes.length)throw Error("Bind one or more signals first");const r=await api("stream",{name:$("traceName").value,probes,duration:config.duration??$("duration").value,sample_period:config.sample_period??($("samplePeriod").value||null),history_limit:4096,trust:$("trust").checked});await traceList();$("traceSelect").value=$("traceName").value;const current=await api("state",{});values=current.values;time=current.time_ps;trace=[];graph();signals();draw();$("plotMetrics").textContent=JSON.stringify(r,null,2);status("Saved "+r.samples+" samples to disk")});
+$("traceAnalyze").onclick=()=>task(async()=>{showMath(await api("trace_plot",{...traceArgs(),definition:plotConfig()}));status("Analyzed saved window without advancing time")});
+$("tracePreview").onclick=()=>task(async()=>{const args=traceArgs(),signals=[...new Set(Object.values(plotConfig().bindings||{}))];const r=await api("trace_preview",{...args,signals,bins:512});const origin=BigInt(r.bins[0].start_ps);const series=[];for(const k of signals)for(const type of ["min","max"]){series.push({label:k+" "+type,style:"line",x:r.bins.map(b=>Number(BigInt(b.signals[k][type+"_time_ps"])-origin)*1e-12),y:r.bins.map(b=>b.signals[k][type]),metrics:{samples:r.samples}})}showMath({mode:"envelope",x_label:"Relative time (s)",series});status("Displayed min/max envelope (not an FFT sample grid)")});

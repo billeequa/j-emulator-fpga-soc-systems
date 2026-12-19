@@ -49,7 +49,7 @@ class HybridTests(unittest.TestCase):
             self.assertEqual(nodes["c0"]["evaluations"],200)
             self.assertEqual(nodes["cpu"]["evaluations"],2)
             self.assertEqual(profile["domains"]["fast_a"]["evaluations"],400) # counter + latched register
-            self.assertEqual(s.last_run["callback_profile"]["nodes"][0]["calls"],2)
+            self.assertEqual(next(r for r in s.last_run["callback_profile"]["nodes"] if r["node"]=="cpu")["calls"],2)
             self.assertEqual(s.peek("c0"),200)
             s.step("fast_a",2,profile_native=True)
             self.assertEqual(next(r for r in s.last_run["native_profile"]["nodes"] if r["node"]=="c0")["evaluations"],2)

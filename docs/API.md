@@ -1,4 +1,4 @@
-# Practical API notes (v0.8.3)
+# Practical API notes (v0.8.4)
 
 ## Graph and HDL
 
@@ -233,3 +233,13 @@ See [reproducibility](REPRODUCIBILITY.md).
 `sim.run(..., engine="hybrid", profile_native=True)` profiles opt-in exact
 evaluation counts and sampled compute time by node/domain. Build statistics
 are in `sim.build_report`; `last_run` reports native and host event counts.
+
+
+## Disk-backed instruments (v0.8.4)
+
+`sim.stream(path, duration, probes, sample_period=..., max_events=...)`
+uses bounded typed chunks; `jem.tracefile.TraceReader` supports info, rows,
+page, time_span, preview and CSV export. `measure_file` and `compare_files`
+process entire binary captures in bounded memory. `jem.analysis.evaluate`
+accepts windowed spectral/network/trigger/IQ/logic/protocol definitions on
+bounded exact windows. See [INSTRUMENTS.md](INSTRUMENTS.md).

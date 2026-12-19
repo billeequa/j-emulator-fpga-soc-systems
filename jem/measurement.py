@@ -36,12 +36,20 @@ def prepare(config):
         lo=ticks(window.get("start",0));hi=ticks(window["end"]) if "end" in window else None
         if hi is not None and hi<lo:raise ValidationError("Inverted measurement window")
         definitions.append((m,expr,ref,lo,hi))
+    return b,definitions,validate_decode(config,b)
+
+def validate_decode(config,b):
     decode=config.get("decode",{})
     if not isinstance(decode,dict) or any(k not in b or not isinstance(f,dict) for k,f in decode.items()):raise ValidationError("decode must map binding names to formats")
     for k,f in decode.items():
         w=f.get("width");frac=f.get("fraction",0);sign=f.get("signed",False)
         if type(w)!=int or not 1<=w<=64 or type(frac)!=int or not 0<=frac<=w or type(sign)!=bool:raise ValidationError(f"Invalid decode format {k}")
-    return b,definitions,decode
+    return decode
+
+def check_decode(sim,b,decode):
+    for k,sig in b.items():
+        base,sel=split(sig);n=sim.nodes[sim._id(base)]
+        if k in decode and (n["type"]!="uint" or decode[k]["width"]!=(sel[0]-sel[1]+1 if sel else n["width"])):raise ValidationError(f"{k}: decode width/type mismatch")
 
 def decode_word(x,f):
     if type(x)!=int or not 0<=x<2**f["width"]:raise ValidationError("Decode requires raw unsigned word of declared width")
@@ -105,9 +113,7 @@ def acquire(sim,config,*,duration=None,sample_period=None,max_events=100000):
         if lo>d or hi is not None and hi>d:raise ValidationError(f"{m['id']}: window outside acquisition")
         if dt and not any(lo<=t<=(hi if hi is not None else d) for t in (min(d,((lo+dt-1)//dt)*dt),d)):
             raise ValidationError(f"{m['id']}: window contains no samples")
-    for k,sig in b.items():
-        base,sel=split(sig);n=sim.nodes[sim._id(base)]
-        if k in decode and (n["type"]!="uint" or decode[k]["width"]!=(sel[0]-sel[1]+1 if sel else n["width"])):raise ValidationError(f"{k}: decode width/type mismatch")
+    check_decode(sim,b,decode)
     cap=100001
     if dt is not None and ((d+dt-1)//dt+1)*(1+len(set(b.values())))>TRACE_CELLS:raise ValidationError("Measurement grid exceeds trace limit")
     trace=sim.run(d,list(dict.fromkeys(b.values())),sample_period=dt,max_events=max_events,max_samples=cap)

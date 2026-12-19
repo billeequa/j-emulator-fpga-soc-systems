@@ -1,4 +1,4 @@
-# J-Emulator agent guide (v0.8.3)
+# J-Emulator agent guide (v0.8.4)
 
 This is the entry point for CLI agents developing a saved project. Run `python -m jem agent-guide --text` for this document; `python -m jem agent-guide --commands` adds live CLI usage and flags in JSON. `python -m jem --version` identifies the installed release. No proprietary simulators or third-party packages are needed.
 
@@ -16,6 +16,7 @@ This is the entry point for CLI agents developing a saved project. Run `python -
 | `jem/project.py`, `graph.py`, `hierarchy.py`, `wiring.py` | Shared project API and final authoritative graph elaboration, flattening and validation. |
 | `jem/ip.py`, `metadata.py`, `fixed.py`, `stream.py`, `rf.py` | IP configuration, discoverable parameter descriptions and typed port/timing metadata. |
 | `jem/kernel.c`, native C modules, `sim.py`, `execution.py`, `build.py` | Deterministic event kernel, native/hybrid execution, C/Python callbacks, bounded observations and content-addressed C builds. |
+| `jem/tracefile.py`, `online.py`, `analysis.py`, `spectral.py`, `protocol.py` | Typed disk acquisition, bounded-window reads, streaming metrics, virtual instruments. |
 | `jem/repro.py`, `checkpoint.c`, `debug.py` | Checkpoint/replay contracts, run manifests and bounded debugger. |
 | `jem/agent_edit.py`, `agent_graph.py`, `measurement.py` | Transactional project editing, targeted graph queries, diagnostics and sampled verification. |
 | `jem/cli.py`, `webserver.py`, `session.py`, `tcp.py` | CLI, browser and external control interfaces; same project/kernel functions. |
@@ -182,6 +183,39 @@ Session actions `until`, `state_inspect`, `history` (limit/offset/issuer/bus),
 under runs/. Browser debug panel uses the same actions. Restore swaps a fresh
 instance into the session only on success.
 
+## Streaming and advanced instruments
+
+See [INSTRUMENTS.md](INSTRUMENTS.md) for typed binary format, all instrument
+definitions, numeric conventions and session contracts.
+
+| Command | Readback |
+|---|---|
+| `stream PROJECT FILE --duration 5ms --probe count --max-events 1000001` | File, byte/sample count, complete, sample/executed end times, SHA-256, execution report, history_dropped. Optional sample-period/max-samples/max-bytes/history-limit/restore/overwrite. |
+| `trace-info FILE --verify` | Typed header, capture footer, checksum verified. |
+| `trace-page FILE --offset 100 --count 32` | Exact selected rows, count, total, remaining. |
+| `trace-preview FILE --signal count --bins 512` | Bounded row-bin min/max values and timestamps (not an FFT grid). |
+| `trace-export FILE DATA.csv`, `trace-import DATA.csv FILE '{"count":8}'` | Exact digital/real CSV conversion and count, explicit integer widths or "real". |
+| `trace-measure FILE DEFINITION` | Full-window streaming scalar assertion results; no waveform payload. |
+| `trace-compare EXPECTED OBSERVED` | Equal-grid exact digital/real-tolerance metrics and first failures. |
+
+Use row offset/count or absolute inclusive --start/--end; choose signal
+columns explicitly to minimize readbacks. Partial files are rejected unless
+--allow-partial. `plot PROJECT DEFINITION --trace-file FILE --offset ... --count ...`
+uses a bounded **exact** window; `measure --trace-file FILE` uses the one-pass
+reader. Existing JSON captures remain supported. Trace session actions
+`stream`, `trace_list`, `trace_info`, `trace_page`, `trace_preview`,
+`trace_plot`, `trace_measure` share common APIs; simple names resolve into
+runs/traces/. Standalone CLI for very long synchronous acquisitions.
+
+New plot modes: psd (Welch), network (H1/coherence/phase/group delay), tone
+(coherent-bin response), iq (EVM with explicit reference), scope (triggered
+averages and min/max envelope), logic (raw bit lanes), uart and spi
+(sampled decoders). Spectrum has coherent-gain-normalized window options;
+signed/fixed decode explicitly supported. `experiment` can sweep a tone's
+frequency_parameter with capture.settle and capture.instrument, or add
+capture.measure scalar assertions. All quantities are sampled, not
+unobserved physical behavior.
+
 ## Boundaries
 
-v0.8.3 improves mixed-domain performance, not the scope of supported HDL or physics. Full ARM emulation, compiled multirate reductions, general live distributed checkpoints, unbounded streaming trace storage, placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.
+v0.8.4 expands instrumentation and acquisition, not supported HDL or physical models. Full ARM emulation, compiled multirate reductions, general live distributed checkpoints, unbounded or asynchronous capture, placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.

@@ -1,4 +1,4 @@
-# Implementation status — v0.8.3
+# Implementation status — v0.8.4
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -12,8 +12,8 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 | Targets | Pinned custom and named Cyclone V SX/Artix-7 profiles; shape-aware RAM/DSP estimates and nonmutating retarget | More devices, physical constraints and timing |
 | Environment | Binary64, analytic RF and arbitrary waveforms, noise, IQ arithmetic, real FIR/IIR, sampled delays and converters, Euler/exact scalar/RK4 solvers | Continuous delay, richer RF channels, nonlinear vector/adaptive dynamics |
 | Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments, sweeps and windowed comparison metrics; independent rational fixed-point tests | Cross-version replay and independent hardware comparisons |
-| Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts, grid preflight, line-plot zoom/cursor | Streaming capture, richer GUI |
-| Clients | JSON CLI, Python API, browser editor, shared browser/CLI session, TCP control; transactional batches, live IP descriptions, graph queries and scalar measurements | Manual GUI testing, longer streaming instrumentation |
+| Instrumentation | Bounded traces and disk streaming, typed seekable files, PSD/network/IQ/scope/logic/UART/SPI, tone sweeps, scalar online measurements, CSV exchange | Richer GUI, live acquisition controls, protocol expansion |
+| Clients | JSON CLI, Python API, browser editor, shared browser/CLI session, TCP control; transactional batches, live IP descriptions, graph queries and scalar measurements | Manual GUI testing, richer runtime interaction |
 | External processes | Synchronous named typed TCP ports; separate Python processor with MMIO; managed reviewed Python peer startup/logs/cleanup | Asynchronous and real-time pacing, bulk transfer and replay |
 
 ## Verification and performance
@@ -32,6 +32,23 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Shared integer-picosecond event time; coincident rising edges sample old register outputs and commit together.
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
+
+## v0.8.4 verification
+
+- 129 automated tests and independent numerical accuracy suite passed.
+  Exact native/hybrid/reference streamed row/state/event comparison,
+  64-bit words, partial/integrity handling, CSV round-trip, row/time seeks,
+  streaming scalar measurement, capped MMIO history and shared session.
+- One million digital event samples (three probes, 32 MB) captured in ~1.22 s,
+  peak RSS ~16.4 MiB, same observed peak as 100,000 samples. Full min/max/RMS
+  pass peak ~17.7 MiB; checksum and analytical final time/word matched.
+- Independently tested window gain and PSD normalization, broadband H1
+  gain/phase/coherence/group delay, signed IQ spectra, EVM, triggered averaging,
+  UART/SPI decode and coherent RF tone sweep. No new runtime dependency.
+- Shared browser trace controls and instrument series selector; JS/API
+  checked, interactive visual testing outstanding. Streaming is synchronous,
+  raw trace files distinct from live peer snapshots; measurements observe
+  samples only. See [instrument contracts](docs/INSTRUMENTS.md).
 
 ## v0.8.3 verification
 - 116 automated tests and the independent numerical accuracy suite passed. Browser JavaScript syntax checked; interactive visual verification remains outstanding.

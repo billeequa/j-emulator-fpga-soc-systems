@@ -1,8 +1,8 @@
 # J-Emulator-FPGA-SoC-Systems
 
-A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
+JEFSS ("Jeeves") is a lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.8.3 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.8.4 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -32,6 +32,25 @@ python3 -m jem signals examples/digital --filter '*count*'
 ```
 
 Use `apply PROJECT operations.json --dry-run` to stage a batch of edits and inspect its diagnostics/diff; omit dry-run to publish one revision. `--create PROFILE` creates a new project, `--full` optionally returns the manifest. `measure` returns bounded scalar metrics and assertions. `session PROJECT --trust` and `call ACTION --args JSON` let a CLI agent operate the same local simulation as the browser, including optional reviewed Python peers. Existing individual commands remain available; `--compact` before a command reduces readback.
+
+## Long captures and virtual instruments
+
+```sh
+python -m jem stream examples/digital capture.jemtrace --duration 5ms --probe count --probe clk --max-events 1000001
+python -m jem trace-info capture.jemtrace --verify
+python -m jem trace-preview capture.jemtrace --signal count
+python -m jem plot examples/rf_lab examples/rf_lab/layouts/psd.json
+python -m jem experiment examples/rf_lab examples/rf_lab/experiments/frequency_response.json
+```
+
+Stream fixed-width, typed records in bounded chunks to a seekable binary
+file without retaining whole waveforms. Exact digital values, random row
+or timestamp windows, min/max preview, CSV import/export, scalar streaming
+measurement and equal-grid trace comparison are available in the CLI.
+Windowed FFTs, PSD, transfer/coherence/group delay, coherent tone sweeps,
+IQ/EVM, triggered averages, logic lanes and sampled UART/SPI decode are
+available through common mathematical instrument APIs. See [instruments and
+trace format](docs/INSTRUMENTS.md).
 
 ## Reproducible runs and debugging
 

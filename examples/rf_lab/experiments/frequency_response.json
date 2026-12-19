@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "sweep": {"rf.frequency": ["250MHz", "500MHz", "750MHz", "1GHz"]},
+  "capture": {
+    "settle": "10ns",
+    "duration": "63.75ns",
+    "sample_period": "250ps",
+    "instrument": {
+      "mode": "tone",
+      "bindings": {"input": "rf", "output": "filter"},
+      "reference": "input",
+      "expression": "output",
+      "frequency_parameter": "rf.frequency"
+    }
+  }
+}

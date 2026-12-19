@@ -178,11 +178,15 @@ class Workspace:
             if action=="checkpoint_save":return self.sim.save_checkpoint(path)
             return write(path,"manifest",manifest(self.sim))
 
-        if action in ("run","step","set","registers","transact","capture","spectrum","plot_run","state","peek","measure","until","state_inspect","history"):
+        from .tracefile import SESSION_ACTIONS,session_read,session_stream
+        if action in SESSION_ACTIONS:return session_read(p,action,body)
+        if action in ("run","step","set","registers","transact","capture","spectrum","plot_run","state","peek","measure","until","state_inspect","history","stream"):
             rev=p.data["revision"]
             if not self.sim or self.revision!=rev:
                 self.close(); self.sim=p.build(trust=self.trust or body.get("trust") is True); self.revision=rev
             assert self.sim
+            if action=="stream":
+                self.trace=[];return session_stream(p,self.sim,body)
             if action=="until":
                 self.trace=[]
                 return self.sim.until(body["condition"],body["duration"],watch=body.get("watch",[]),history=body.get("history",100),max_events=min(body.get("max_events",100000),1000000))

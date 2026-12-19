@@ -57,6 +57,16 @@ def main(argv=None):
     p=sub.add_parser("until");p.add_argument("path");p.add_argument("condition",help="JSON condition object");p.add_argument("--duration",required=True);p.add_argument("--watch",action="append",default=[]);p.add_argument("--history",type=int,default=100);p.add_argument("--max-events",type=int,default=100000);p.add_argument("--restore");p.add_argument("--checkpoint-out");p.add_argument("--trust",action="store_true")
     p=sub.add_parser("state-inspect");p.add_argument("path");p.add_argument("signal");p.add_argument("--restore");p.add_argument("--duration",default="0ps");p.add_argument("--offset",type=int,default=0);p.add_argument("--limit",type=int,default=32);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("compare-traces");p.add_argument("path");p.add_argument("expected");p.add_argument("observed");p.add_argument("--atol",type=float,default=1e-9);p.add_argument("--rtol",type=float,default=1e-9)
+    p=sub.add_parser("stream");p.add_argument("path");p.add_argument("output");p.add_argument("--duration",required=True);p.add_argument("--probe",action="append",required=True);p.add_argument("--sample-period");p.add_argument("--max-events",type=int,default=1000000);p.add_argument("--max-samples",type=int,default=100000000);p.add_argument("--max-bytes",type=int,default=256*1024*1024);p.add_argument("--history-limit",type=int);p.add_argument("--engine",choices=["auto","native","hybrid","reference"],default="auto");p.add_argument("--restore");p.add_argument("--overwrite",action="store_true");p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("trace-info");p.add_argument("file");p.add_argument("--verify",action="store_true");p.add_argument("--allow-partial",action="store_true")
+    for verb in ("trace-page","trace-preview","trace-export","trace-measure"):
+        p=sub.add_parser(verb);p.add_argument("file");p.add_argument("--offset",type=int,default=0);p.add_argument("--count",type=int);p.add_argument("--start");p.add_argument("--end");p.add_argument("--allow-partial",action="store_true")
+        if verb!="trace-measure":p.add_argument("--signal",action="append")
+        if verb=="trace-preview":p.add_argument("--bins",type=int,default=512)
+        if verb=="trace-export":p.add_argument("output");p.add_argument("--overwrite",action="store_true")
+        if verb=="trace-measure":p.add_argument("definition")
+    p=sub.add_parser("trace-import");p.add_argument("csv");p.add_argument("output");p.add_argument("fields",help='JSON mapping, e.g. {"adc":16,"voltage":"real"}');p.add_argument("--max-bytes",type=int,default=256*1024*1024);p.add_argument("--overwrite",action="store_true")
+    p=sub.add_parser("trace-compare");p.add_argument("expected");p.add_argument("observed");p.add_argument("--signal",action="append");p.add_argument("--atol",type=float,default=1e-9);p.add_argument("--rtol",type=float,default=1e-9);p.add_argument("--allow-partial",action="store_true")
     p=sub.add_parser("verify");p.add_argument("path");p.add_argument("reference");p.add_argument("--trust",action="store_true")
     p.add_argument("--engine",choices=["auto","native","hybrid","reference"],default="auto");p.add_argument("--max-events",type=int,default=100000)
     sub.add_parser("accuracy")
@@ -66,7 +76,7 @@ def main(argv=None):
     p=sub.add_parser("spectrum"); p.add_argument("path"); p.add_argument("signal"); p.add_argument("--period",default="10ns"); p.add_argument("--count",type=int,default=1024); p.add_argument("--trust",action="store_true")
     p=sub.add_parser("experiment");p.add_argument("path");p.add_argument("definition");p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve-tcp");p.add_argument("path");p.add_argument("--port",type=int,default=8767);p.add_argument("--trust",action="store_true")
-    p=sub.add_parser("plot");p.add_argument("path");p.add_argument("definition");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("plot");p.add_argument("path");p.add_argument("definition");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--offset",type=int,default=0);p.add_argument("--count",type=int);p.add_argument("--start");p.add_argument("--end");p.add_argument("--allow-partial",action="store_true");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
     p=sub.add_parser("catalog");p.add_argument("--kind");p.add_argument("--workspace",choices=["fpga","processor","environment","system"])
     p=sub.add_parser("describe");p.add_argument("kind",choices=CATALOG);p.add_argument("--param",action="append",default=[]);p.add_argument("--project")
@@ -79,7 +89,7 @@ def main(argv=None):
     p=sub.add_parser("diff");p.add_argument("path");p.add_argument("other");p.add_argument("--sources",action="store_true")
     p=sub.add_parser("fingerprint");p.add_argument("path")
     p=sub.add_parser("layout");p.add_argument("path");p.add_argument("--dry-run",action="store_true")
-    p=sub.add_parser("measure");p.add_argument("path");p.add_argument("definition");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("measure");p.add_argument("path");p.add_argument("definition");p.add_argument("--offset",type=int,default=0);p.add_argument("--count",type=int);p.add_argument("--start");p.add_argument("--end");p.add_argument("--allow-partial",action="store_true");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("session");p.add_argument("path");p.add_argument("--port",type=int,default=8765);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("call");p.add_argument("action");p.add_argument("--args",default="{}");p.add_argument("--port",type=int,default=8765)
     p=sub.add_parser("agent-guide",aliases=["guide"]);p.add_argument("--text",action="store_true");p.add_argument("--commands",action="store_true",help="Return live CLI command signatures")
@@ -99,6 +109,22 @@ def main(argv=None):
         elif a.command=="benchmark-mixed":
             from .benchmark import mixed_benchmark
             result=mixed_benchmark(a.cycles,a.repeats);exit_code=0 if result["passed"] else 1
+        elif a.command in ("trace-info","trace-page","trace-preview","trace-export","trace-measure","trace-import","trace-compare"):
+            from . import tracefile as tf
+            if (getattr(a,"start",None) is not None or getattr(a,"end",None) is not None) and (a.offset!=0 or a.count is not None):raise ValidationError("Choose row or absolute-time window")
+            if a.command=="trace-import":result=tf.import_csv(a.csv,a.output,json.loads(a.fields),max_bytes=a.max_bytes,overwrite=a.overwrite)
+            elif a.command=="trace-compare":
+                result=tf.compare_files(a.expected,a.observed,atol=a.atol,rtol=a.rtol,signals=a.signal,allow_partial=a.allow_partial);exit_code=0 if result["passed"] else 1
+            elif a.command=="trace-measure":
+                result=tf.measure_file(a.file,json.loads(Path(a.definition).read_text()),a.offset,a.count,a.allow_partial,a.start,a.end);exit_code=0 if result["passed"] else 1
+            else:
+                with tf.TraceReader(a.file,a.allow_partial) as reader:
+                    if a.command=="trace-info":result=reader.info(a.verify)
+                    else:
+                        offset,count=reader.time_span(a.start,a.end) if a.start is not None or a.end is not None else (a.offset,a.count)
+                        if a.command=="trace-page":result={"offset":offset,"count":0,"total":reader.count,"remaining":reader.count-offset,"rows":[]} if count==0 else reader.page(offset,100 if count is None else count,a.signal)
+                        elif a.command=="trace-preview":result=reader.preview(offset,count,a.signal,a.bins)
+                        else:result=reader.export(a.output,offset,count,a.signal,a.overwrite)
         elif a.command=="catalog":
             from .targets import builtin_catalog
             if a.kind:
@@ -140,6 +166,9 @@ def main(argv=None):
             from .webserver import serve
             serve(a.path,a.port); return 0
         else:
+            if a.command in ("plot","measure") and (a.start is not None or a.end is not None):
+                from .tracefile import is_trace
+                if not a.trace_file or not is_trace(a.trace_file) or a.offset!=0 or a.count is not None:raise ValidationError("Absolute time window requires binary trace and no row offsets")
             p=Project.load(a.path)
             if a.command in ("diagnose","inspect","signals","trace-path","suggest","diff","layout","fingerprint"):
                 from . import agent_graph as g
@@ -160,11 +189,21 @@ def main(argv=None):
                     before=Project(p.path,p.data);g.layout(p)
                     if not a.dry_run:p.save()
                     result={"applied":not a.dry_run,"changes":g.differences(before,p),"revision":p.data["revision"]}
+            elif a.command=="stream":
+                with p.build(trust=a.trust) as sim:
+                    if a.restore:sim.restore_checkpoint(a.restore)
+                    result=sim.stream(a.output,a.duration,a.probe,sample_period=a.sample_period,max_events=a.max_events,max_samples=a.max_samples,max_bytes=a.max_bytes,history_limit=a.history_limit,engine=a.engine,overwrite=a.overwrite)
             elif a.command=="measure":
                 from .measurement import acquire,evaluate
+                from .tracefile import is_trace,measure_file
                 config=json.loads(Path(a.definition).read_text())
                 if a.trace_file:
-                    trace=json.loads(Path(a.trace_file).read_text());result=evaluate(config,trace)
+                    if is_trace(a.trace_file):
+                        if a.save_trace:raise ValidationError("Binary capture already saved; use trace-export for CSV")
+                        result=measure_file(a.trace_file,config,a.offset,a.count,a.allow_partial,a.start,a.end);trace=None
+                    else:
+                        trace=json.loads(Path(a.trace_file).read_text());trace=trace[a.offset:] if a.count is None else trace[a.offset:a.offset+a.count]
+                        result=evaluate(config,trace)
                 else:
                     with p.build(trust=a.trust) as sim:
                         trace,result=acquire(sim,config,duration=a.duration,sample_period=a.sample_period,max_events=a.max_events)
@@ -231,7 +270,19 @@ def main(argv=None):
                 from .analysis import acquire,evaluate
                 config=json.loads(Path(a.definition).read_text())
                 if a.trace_file:
-                    trace=json.loads(Path(a.trace_file).read_text())
+                    from .tracefile import TraceReader,is_trace
+                    if is_trace(a.trace_file):
+                        from .analysis import bindings
+                        with TraceReader(a.trace_file,a.allow_partial) as reader:
+                            offset,n=reader.time_span(a.start,a.end) if a.start is not None or a.end is not None else reader.span(a.offset,a.count)
+                            from .measurement import validate_decode
+                            b=bindings(config);fields={f["name"]:f for f in reader.header["signals"]}
+                            for k,fmt in validate_decode(config,b).items():
+                                f=fields.get(b[k],{})
+                                if f.get("type")!="uint" or f.get("width")!=fmt["width"]:raise ValidationError(f"Decode width/type mismatch for {k}")
+                            trace=reader.page(offset,n,list(dict.fromkeys(b.values())))["rows"]
+                    else:
+                        trace=json.loads(Path(a.trace_file).read_text());trace=trace[a.offset:] if a.count is None else trace[a.offset:a.offset+a.count]
                     result=evaluate(config,trace)
                 else:
                     with p.build(trust=a.trust) as s:

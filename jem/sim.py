@@ -438,6 +438,9 @@ class Simulation:
     def save_record(self,path):
         from .repro import save_record
         return save_record(self,path)
+    def stream(self,path,duration,probes,**options):
+        from .tracefile import acquire
+        return acquire(self,path,duration,probes,**options)
     def close(self):
         for peer in self.peers:peer.close()
         self.peers.clear()

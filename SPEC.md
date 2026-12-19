@@ -459,3 +459,34 @@ standard-library/browser only; no external simulation framework. Benchmark
 both slow-host and comparable-rate mixed systems with reference accuracy and
 memory reporting before claiming a speedup. Multirate reductions (§5.4)
 remain a separate future objective.
+
+
+## 19. Bounded-memory virtual acquisition
+
+Stream settled typed samples to a portable, versioned seekable file using
+integer virtual timestamps, exact unsigned words and binary64 real values.
+Store signal metadata, acquisition policy, project/engine identity, explicit
+sample and file budgets, termination reason and integrity checksum. Preserve
+the exact event and sample order of ordinary run, including host barriers.
+Use bounded write/read chunks; random-access row/time windows, display-only
+min/max envelopes, scalar online measurements and CSV exchange must not
+require retaining the entire capture. A partial result must be explicitly
+marked and must not pass as a complete acquisition. Keep captured/generated
+files outside authored graph/source folders. Bound retained MMIO history
+independently; dropped records must be reported without changing bus behavior.
+Recording/replay and durable streaming acquisition are distinct operations.
+
+Provide shared virtual instruments with explicit normalization and sample
+grid: coherent-gain amplitude spectra, window-power-normalized one/two-sided
+PSD, averaged transfer/coherence and adjacent-bin group delay, coherent
+frequency sweep, IQ reference error, sample-aligned trigger averages,
+digital lanes and sampled serial protocol decoders. Require explicit
+signed/fixed formats for numerical interpretation. Preflight invalid grids,
+framing and work limits when possible; disclose sampling and excitation
+limitations rather than infer unseen timing or continuous-time fidelity.
+Support independent reference tests for amplitude/power, phase/delay,
+trigger and protocol ordering, exact integer round-trip and long-run
+bounded-memory verification. Keep plotting and numeric acquisition backend
+independent of GUI; agent-facing commands must give compact, precise
+readbacks. Preserve the lightweight C11/Python-standard-library/browser
+architecture.

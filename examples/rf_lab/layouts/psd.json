@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Windowed RF PSD",
+  "mode": "psd",
+  "duration": "127.75ns",
+  "sample_period": "250ps",
+  "bindings": {"rf": "rf"},
+  "expression": "rf",
+  "segment": 128,
+  "hop": 64,
+  "window_function": "hann"
+}

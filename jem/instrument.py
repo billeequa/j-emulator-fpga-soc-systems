@@ -12,6 +12,8 @@ def capture(sim,duration,probes,trigger,threshold=0.5,edge="rising",pre=128,post
     end=sim.time_ps+ticks(duration)
     if end>MAX_TIME:raise ValidationError("Time overflow")
     probes=list(dict.fromkeys([*probes,trigger]))
+    from .execution import TRACE_CELLS
+    if (pre+post+1)*(len(probes)+1)>TRACE_CELLS:raise ValidationError("Trigger capture exceeds trace cell limit")
     for p in probes:sim.peek(p)
     def row():return {"time_ps":sim.time_ps,**{p:sim.peek(p) for p in probes}}
     before=deque(maxlen=pre); before.append(row())

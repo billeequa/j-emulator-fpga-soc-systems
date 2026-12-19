@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "Triggered RF average",
+  "mode": "scope",
+  "duration": "64ns",
+  "sample_period": "250ps",
+  "bindings": {"rf": "rf", "output": "filter"},
+  "trigger": "rf",
+  "expression": "output",
+  "threshold": 0,
+  "pre": 4,
+  "post": 12,
+  "holdoff": 16,
+  "max_segments": 16
+}

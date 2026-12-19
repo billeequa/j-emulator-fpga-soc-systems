@@ -36,6 +36,10 @@ class Expression:
             return
         raise ValidationError("Only numeric expressions and standard math functions are supported")
     def __call__(self,values):
+        # The common instrument binding needs no recursive AST traversal.
+        if isinstance(self.tree,ast.Name):
+            key=self.tree.id;return bounded(values[key] if key in values else CONSTANTS[key])
+        if isinstance(self.tree,ast.Constant):return self.tree.value
         def ev(node):
             if isinstance(node,ast.Constant):return node.value
             if isinstance(node,ast.Name):return bounded(values[node.id] if node.id in values else CONSTANTS[node.id])
