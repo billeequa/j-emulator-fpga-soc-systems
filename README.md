@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.6.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.7.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -56,6 +56,7 @@ python3 -m jem check working-copy
 | `examples/storage` | Reusable FIFO subsystem and synchronous RAM |
 | `examples/extended` | Named HDL ports, bus taps, FIR, boot reset, custom target, state space |
 | `examples/rf_lab` | GHz signal source, clocked ADC/DAC, delay and mathematical instruments |
+| `examples/control_loop` | C/MMIO-tuned fixed-point PI, sampled ADC/DAC, plant and Python reference |
 | `examples/tcp_lab` | Independent Python environment and processor over TCP, with modeled MMIO |
 
 ```sh
@@ -125,6 +126,19 @@ with ControlClient(port=8767) as sim:
 ```
 
 TCP is synchronous, loopback by default, and explicitly trusted for outgoing models. Do not expose the plain-text protocol to untrusted networks. See [RF and TCP API](docs/RF_TCP.md) for timing and protocol details.
+
+## Fixed-point DSP and closed-loop verification
+
+```sh
+python3 -m jem check examples/control_loop --policy strict
+python3 -m jem experiment examples/control_loop examples/control_loop/experiments/compare.json --trust
+python3 -m jem plot examples/control_loop examples/control_loop/layouts/response.json --trust
+python3 -m jem serve examples/control_loop
+```
+
+Fixed-point arithmetic supports explicit signed/unsigned Q formats (1–32 bits), casts, add/subtract, multiply/divide, square root, FIR, first-order IIR and PI with conditional anti-windup. Arithmetic runs natively with deterministic quantization, overflow/domain flags and optional registered stages. The graph requires explicit conversions between ordinary bits and fixed words. CLI reports raw words and decoded values; the browser shows fixed formats and exposes flags as probes. Saved instruments honor their acquisition settings and reject invalid FFT grids before advancing simulation time.
+
+The control example combines timed MMIO, sampled converters and a fixed-point controller with an independent Python floating-point reference. The experiment runner can report windowed comparison metrics and exact or tolerance-based pass/fail for each sweep case. See [fixed-point DSP and experiment API](docs/FIXED_DSP.md) for exact timing, format and numeric rules.
 
 ## Engineering principles
 

@@ -253,8 +253,15 @@ class Simulation:
             return (v>>lo)&((1<<(hi-lo+1))-1)
         return real(v) if n["type"]=="real" else v
     def state(self):
+        from .fixed import decode,outputs
+        fixed={}
+        for n in self.nodes:
+            if "fixed_format" not in n:continue
+            key=n["id"];raw=self.peek(key);fmt=n["fixed_format"]
+            fixed[key]={"raw":raw,"value":float(decode(raw,fmt)),"format":fmt,
+                        "flags":{flag:bool(self.peek(key+"."+flag)) for flag in outputs(n["kind"])}}
         return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in (*self.ids,*self.aliases)},
-                "tasks":{k:dict(v) for k,v in self.tasks.items()}}
+                "fixed_values":fixed,"tasks":{k:dict(v) for k,v in self.tasks.items()}}
     def set(self,id,value):
         i=self._id(id); n=self.nodes[i]
         v=bits(_number(value,id)) if n["type"]=="real" else _uint(value,n["width"],id)

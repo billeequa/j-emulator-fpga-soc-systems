@@ -118,7 +118,14 @@ class Workspace:
             assert self.sim
             if action=="plot_run":
                 from .analysis import acquire
-                self.trace,result=acquire(self.sim,body["definition"],body.get("duration"),body.get("sample_period"),min(body.get("max_events",20000),1000000))
+                try:
+                    self.trace,result=acquire(self.sim,body["definition"],body.get("duration"),body.get("sample_period"),min(body.get("max_events",20000),1000000))
+                except ValidationError as e:
+                    if hasattr(e,"acquired_trace"):
+                        self.trace=e.acquired_trace
+                        e.details["capture_preserved"]=True
+                        e.final=self.sim.state()
+                    raise
                 return {"plot":result,"final":self.sim.state(),"execution":self.sim.last_run}
             if action=="capture":
                 from .instrument import capture
@@ -180,7 +187,10 @@ def serve(path,port=8765):
                 result=workspace.dispatch(self.path[5:],body)
                 self.reply({"ok":True,"result":result})
             except Exception as e:
-                self.reply({"ok":False,"error":str(e)},400)
+                error={"ok":False,"error":str(e)}
+                if hasattr(e,"details"):error["execution"]=e.details
+                if hasattr(e,"final"):error["final"]=e.final
+                self.reply(error,400)
     server=HTTPServer(("127.0.0.1",port),Handler)
     print(f"J-Emulator: http://127.0.0.1:{server.server_port}",flush=True)
     try: server.serve_forever()

@@ -103,3 +103,35 @@ class TCPAnalysisTests(unittest.TestCase):
         self.assertAlmostEqual(r["values"][5][6],1)
         self.assertAlmostEqual(r["x"][5],125e6)
         self.assertAlmostEqual(r["y"][6],31.25e6)
+
+    def test_acquisition_preflight_preserves_time(self):
+        p=Project.new(self.root).add("generator","rf",frequency="1GHz").save()
+        cfg={"bindings":{"a":"rf"},"mode":"spectrum","expression":"a","duration":"15.75ns","sample_period":"250ps"}
+        w=Workspace(p.root)
+        try:
+            for duration,period in [("100ns","250ps"),("15.76ns","250ps"),("10ns",None)]:
+                with self.assertRaises(ValidationError):
+                    w.dispatch("plot_run",{"definition":cfg,"duration":duration,"sample_period":period})
+                self.assertEqual(w.sim.time_ps,0)
+            r=w.dispatch("plot_run",{"definition":cfg})
+            self.assertEqual(r["plot"]["samples"],64)
+            self.assertEqual(r["final"]["time_ps"],15750)
+            self.assertAlmostEqual(r["plot"]["peak"]["frequency_hz"],1e9,delta=1e-5)
+            bad={**cfg,"expression":"a.__class__"}
+            with self.assertRaises(ValidationError):w.dispatch("plot_run",{"definition":bad})
+            self.assertEqual(w.sim.time_ps,15750)
+        finally:w.close()
+
+
+    def test_signal_dependent_analysis_failure_keeps_capture(self):
+        p=Project.new(self.root).add("real_constant","zero",value=0).save()
+        w=Workspace(p.root)
+        try:
+            cfg={"bindings":{"x":"zero"},"mode":"transfer","expression":"x","reference":"x",
+                 "duration":"7ns","sample_period":"1ns"}
+            with self.assertRaises(ValidationError) as error:w.dispatch("plot_run",{"definition":cfg})
+            self.assertEqual(error.exception.details["phase"],"analysis")
+            self.assertEqual(error.exception.final["time_ps"],7000)
+            self.assertEqual(len(w.trace),8)
+            self.assertEqual(w.dispatch("plot_analyze",{"definition":{"bindings":cfg["bindings"],"traces":[{"expression":"x"}]}})["samples"],8)
+        finally:w.close()

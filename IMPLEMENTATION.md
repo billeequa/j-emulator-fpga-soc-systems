@@ -1,4 +1,4 @@
-# Implementation status — v0.6
+# Implementation status — v0.7
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -6,13 +6,13 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 |---|---|---|
 | Projects | Folder persistence, separate source files, JSON wiring, nested subsystems, shared component editor | Parameterized definitions, migrations |
 | Digital execution | Independent rational clocks, staged edges, bit vectors/taps, reset, native batching, dirty dependency settling | Scheduler scaling, more timing fidelity |
-| Standard IP | RAM/FIFO/ROM, mux, comparators, extension, concat, accumulator, MAC, FIR, NCO, PWM, synchronizer, shift/edge blocks | Dual-clock FIFO, streaming/DMA, additional DSP |
+| Standard IP | RAM/FIFO/ROM, mux, comparators, extension, concat, accumulator, MAC, FIR, NCO, PWM, synchronizer, shift/edge blocks; typed fixed arithmetic, pipelining, FIR/IIR and PI | CORDIC, CIC, PID, streaming FFT, serial IP, dual-clock FIFO |
 | CPU / bus | Native C tasks, timed 32-bit MMIO, permissions, sampled interrupt and reset | Field ownership, byte enables, multiple IRQs, eventually ARM execution |
 | HDL | Validated unsigned expression AST; named mixed-width inputs, one output, rising-edge assignments | Multiple outputs, internal nets, parameters, signed/four-state logic |
 | Targets | Pinned project-local resource manifests and capacity limits | Verified specific-device profiles and detailed constraints |
 | Environment | Binary64, analytic RF and arbitrary waveforms, noise, IQ arithmetic, real FIR/IIR, sampled delays and converters, Euler/exact scalar/RK4 solvers | Continuous delay, richer RF channels, nonlinear vector/adaptive dynamics |
-| Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments and sweeps | Full replay manifests, sweeps, independent hardware comparisons |
-| Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts | Streaming capture, replay, richer GUI |
+| Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments, sweeps and windowed comparison metrics; independent rational fixed-point tests | Full replay manifests and independent hardware comparisons |
+| Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts, grid preflight, line-plot zoom/cursor | Streaming capture, replay, richer GUI |
 | Clients | JSON CLI, Python API, browser editor, mathematical plot panel, persistent loopback TCP control | Manual GUI testing and parity |
 | External processes | Synchronous named typed TCP ports; separate Python processor with MMIO; versioned framed protocol | Asynchronous and real-time pacing, bulk transfer and replay |
 
@@ -33,4 +33,10 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
 
-Verification: 68 automated tests cover timing, types, imported code, buses, storage, hierarchy, native/reference equivalence, numerical regression and bounds. Browser service and JavaScript syntax are tested; visual interaction still needs manual verification. RF and TCP examples were executed end to end. The RF source is analytic/on-demand, not a full electromagnetic solver. Delay and converter models are sampled. I/Q is paired-real, and the synchronous TCP protocol is a trusted-loopback interface, not a general network service. Streaming hardware FFT IP, adaptive continuous models, authenticated remote control and asynchronous co-simulation remain future work. See [RF and TCP API](docs/RF_TCP.md).
+## v0.7 verification
+
+- 79 automated tests cover timing, types, imported code, buses, storage, hierarchy, native/reference equivalence, numerical regression, fixed-point arithmetic and plot grid preflight. The independent rational oracle tests mixed signed/unsigned formats, full-width intermediates, rounding modes, overflow policies and divide-by-zero; clocked FIR/IIR/PI, pipeline flags and fixed-format wiring are tested separately.
+- Generic control-loop experiment: 301 samples, maximum plant difference 6.05e-5 and RMS difference 3.08e-5 against an independent Python floating-point loop, with 1e-3 absolute tolerance; no PI overflow. Both the C task and plant models execute; this is simulation verification, not hardware validation.
+- v0.7 benchmark (same 50,000-cycle workload, median of three): ~36.5M / 1.84M / 0.38M native untraced cycles/s for 1 / 64 / 256 counters; whole benchmark peak RSS ~68 MiB. Host-dependent, not a performance guarantee.
+- Browser service and JavaScript syntax tests pass. Saved FFT acquisition and time-preserving rejection are tested at the service level; visual GUI verification remains outstanding (local browser executable unavailable).
+- RF and TCP examples remain general, sampled/analytic models; no full electromagnetic solver, complete HDL, authenticated asynchronous co-simulation, or real ARM execution. See [RF and TCP API](docs/RF_TCP.md) and [fixed-point DSP](docs/FIXED_DSP.md).

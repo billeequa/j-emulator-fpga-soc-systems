@@ -8,6 +8,7 @@ from .targets import validate as validate_target
 from .clocks import configure_clock
 from .rf import configure as configure_rf, extra_outputs, BUFFERED
 from .tcp import configure as configure_tcp
+from .fixed import KINDS as FIXED, configure as configure_fixed, outputs as fixed_outputs
 
 def elaborate(self,policy=None):
     d=self.data
@@ -36,7 +37,7 @@ def elaborate(self,policy=None):
         if k=="tcp_component":
             from .tcp import interface
             _,out=interface(p);n["type"],n["width"]=out["out"]
-        n["initial"]=_number(p.get("initial",p.get("value",0)),id) if n["type"]=="real" else _uint(p.get("initial",p.get("value",0)),n["width"],id)
+        n["initial"]=0 if k=="fixed_constant" else _number(p.get("initial",p.get("value",0)),id) if n["type"]=="real" else _uint(p.get("initial",p.get("value",0)),n["width"],id)
         if k in ("constant","input_pin"): n["initial"]=_uint(p.get("value",0),w,id)
         if k=="real_constant": n["initial"]=_number(p.get("value",0),id)
         if k=="clock":
@@ -58,6 +59,10 @@ def elaborate(self,policy=None):
         configure(n)
         configure_rf(n,self.root)
         configure_tcp(n)
+        configure_fixed(n)
+        if k in FIXED:
+            memory_words+=n.get("param",0)
+            if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
         if k=="tcp_component":
             memory_words+=n["param"]
             if memory_words>16777216:raise ValidationError("Simulation memory exceeds 16M words")
@@ -70,6 +75,10 @@ def elaborate(self,policy=None):
         if CATALOG[k][2]=="fpga" and n.get("device") not in devices:
             raise ValidationError(f"{id}: choose existing FPGA device")
     for i,n in enumerate(list(nodes)):
+        for index,port in enumerate(fixed_outputs(n["kind"])):
+            key=n["id"]+"."+port;ids[key]=len(nodes)
+            nodes.append(dict(id=key,kind="_fixed_view",lowered="_fixed_view",type="uint",width=1,
+                params={},ports=["a"],inputs={"a":i},initial=0,param=index,synthetic=True))
         if n["kind"]=="tcp_component":
             for index,(port,(typ,w)) in enumerate(n["output_specs"].items()):
                 if index==0:continue
@@ -175,4 +184,4 @@ def elaborate(self,policy=None):
         if n["kind"]=="generator":info.update(frequency_cycles_per_ps={"numerator":n["period"],"denominator":n["first"]},evaluation="at event and observation times")
         if n["kind"].startswith("tcp_"):info.update(mode="synchronous",host=n["params"].get("host","127.0.0.1"),port=n["params"].get("port",8766))
         signal_models[n["id"]]=info
-    return nodes,order,{"signal_models":signal_models,"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"clocks":clocks_report,"solvers":solvers,"model":"synthetic estimates, not synthesis"}
+    return nodes,order,{"fixed_point":{n["id"]:n.get("fixed_details",{"output":n.get("fixed_format")}) for n in nodes if n["kind"] in FIXED},"signal_models":signal_models,"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"clocks":clocks_report,"solvers":solvers,"model":"synthetic estimates, not synthesis"}

@@ -125,8 +125,61 @@ def evaluate(config,rows):
     else:raise ValidationError("Unknown instrument mode")
     return out
 
+def validate_acquisition(config,duration=None,period=None):
+    """Reject invalid definitions and sample grids before advancing virtual time."""
+    b=bindings(config);names=set(b)|{"time","time_ps"}
+    duration=ticks(duration if duration is not None else config.get("duration","100ns"))
+    period=period if period is not None else config.get("sample_period")
+    dt=ticks(period) if period is not None else None
+    if dt==0:raise ValidationError("Sample period must be positive")
+    mode=config.get("mode","plot")
+    if mode not in ("plot","spectrum","transfer","spectrogram","fft2","delay","latency"):
+        raise ValidationError("Unknown instrument mode")
+    n=1+(duration+dt-1)//dt if dt else None
+    if n is not None and (n>100001 or n*(1+len(set(b.values())))>TRACE_CELLS):
+        raise ValidationError("Requested sample grid exceeds trace limit")
+    uniform=mode in ("spectrum","transfer","spectrogram","fft2","delay")
+    if uniform and (dt is None or duration%dt or n<2):
+        raise ValidationError(f"{mode}: specify a positive sample_period dividing duration exactly")
+    def power(v):return type(v)==int and 2<=v<=65536 and not v&(v-1)
+    if mode in ("spectrum","transfer") and not power(n):
+        raise ValidationError(f"{mode}: requested {n} samples; use a power-of-two count (duration=(count-1)*sample_period)")
+    if mode=="spectrogram":
+        size=config.get("window",256);hop=config.get("hop",size//2 if type(size)==int else 0)
+        if not power(size) or size>n or type(hop)!=int or hop<1 or ((n-size)//hop+1)*size>TRACE_CELLS:
+            raise ValidationError("Invalid or excessive spectrogram window/hop")
+    if mode=="fft2":
+        w=config.get("row_size",0)
+        if not power(w) or n%w or not power(n//w):raise ValidationError("FFT2 requires power-of-two row size and row count")
+    if mode=="delay":
+        lag=config.get("max_lag",min(100,n//2))
+        if type(lag)!=int or not 0<=lag<n or n*(2*lag+1)>2_000_000:raise ValidationError("Correlation work limit exceeded")
+    if mode=="plot":
+        traces=config.get("traces",[])
+        if not isinstance(traces,list) or not 1<=len(traces)<=32 or n is not None and n*len(traces)>TRACE_CELLS:
+            raise ValidationError("Plot requires 1..32 bounded traces")
+        Expression(config.get("x","time"),names)
+        for tr in traces:
+            Expression(tr["expression"],names)
+            if tr.get("transform") not in (None,"unwrap","integral","derivative"):raise ValidationError("Unknown trace transform")
+    else:
+        Expression(config.get("expression",next(iter(b))) if mode in ("spectrum","transfer","spectrogram") else config["expression"],names)
+        if config.get("imaginary"):Expression(config["imaginary"],names)
+        if mode in ("transfer","delay","latency"):Expression(config["reference"],names)
+        if mode=="latency":
+            from .project import _number
+            _number(config.get("threshold",.5),"threshold")
+    return duration,dt
+
 def acquire(sim,config,duration=None,period=None,max_events=100000):
     b=bindings(config)
-    trace=sim.run(duration if duration is not None else config.get("duration","100ns"),
-                  list(dict.fromkeys(b.values())),sample_period=period if period is not None else config.get("sample_period"),max_events=max_events)
-    return trace,evaluate(config,trace)
+    duration,dt=validate_acquisition(config,duration,period)
+    trace=sim.run(duration,list(dict.fromkeys(b.values())),sample_period=dt,max_events=max_events)
+    try:return trace,evaluate(config,trace)
+    except ValidationError as e:
+        # A signal-dependent error can only be discovered after acquisition.
+        # Preserve the successful capture and report the committed virtual time.
+        e.acquired_trace=trace
+        e.details={**sim.last_run,"phase":"analysis","termination":"error",
+                   "acquired_samples":len(trace),"capture_completed":True}
+        raise

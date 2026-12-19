@@ -82,7 +82,14 @@ CATALOG = {
     "tcp_component": (76, ["clk"], "environment"), "tcp_processor": (21, ["a","b","irq","reset","clk"], "processor"),
     "subsystem": (-1, [], "fpga"),
 }
-KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32,"_expression":52,"_pack":52,"_state_view":56,"_rf_view":75,"_tcp_view":77}
+# Fixed point uses raw bit vectors with separately validated Q-format metadata.
+for _kind,_ports in {
+    "fixed_constant":[], "fixed_from_bits":["a"], "fixed_to_bits":["a"], "fixed_to_real":["a"],
+    **{k:["a","clk"] for k in ("fixed_cast","fixed_from_real","fixed_negate","fixed_abs","fixed_sqrt","fixed_fir","fixed_iir")},
+    **{k:["a","b","clk"] for k in ("fixed_add","fixed_subtract","fixed_multiply","fixed_divide")},
+    "fixed_pi":["a","b","c","clk"],
+}.items():CATALOG[_kind]=(79,_ports,"fpga")
+KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32,"_expression":52,"_pack":52,"_state_view":56,"_rf_view":75,"_tcp_view":77,"_fixed":79,"_fixed_view":80}
 PROFILES = {
     "unconstrained": {"logic": None, "registers": None, "dsp": None, "ram_bits": None},
     "small": {"logic": 25000, "registers": 25000, "dsp": 64, "ram_bits": 524288},
@@ -98,6 +105,8 @@ MAX_TIME = 2**64-2
 def catalog_info():
     from .rf import extra_outputs
     result={k:{"ports":v[1],"workspace":v[2],"outputs":["out","level","empty","full"] if k=="fifo" else [] if k=="subsystem" else ["out",*extra_outputs(k,{})]} for k,v in CATALOG.items()}
+    from .fixed import KINDS,outputs
+    for k in KINDS:result[k].update(outputs=["out",*outputs(k)],dynamic_ports=True)
     result["tcp_component"].update(ports=["a","clk"],dynamic_ports=True)
     return result
 

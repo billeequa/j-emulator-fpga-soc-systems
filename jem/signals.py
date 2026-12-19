@@ -66,12 +66,23 @@ def describe_interfaces(nodes,root,stack=()):
                 m=inner[key][direction]
                 if port=="out" and port not in m and len(m)==1:return next(iter(m.values()))
                 return m[port]
-            info=dict(ports=list(inputs),outputs=list(outputs),inputs={},widths={})
+            info=dict(ports=list(inputs),outputs=list(outputs),inputs={},widths={},input_types={},output_types={},fixed_inputs={},fixed_outputs={})
+            def metadata(endpoint,group):
+                base,selection=split(endpoint);key,_,port=base.rpartition(".")
+                if selection:return "uint",None
+                obj=inner[key];typ=obj.get("input_types" if group=="inputs" else "output_types",{}).get(port,"uint")
+                fmt=obj.get("fixed_inputs" if group=="inputs" else "fixed_outputs",{}).get(port)
+                return typ,fmt
             for port,endpoint in inputs.items():
-                try:info["inputs"][port]=extent(endpoint[0] if isinstance(endpoint,list) else endpoint,"inputs")
+                try:
+                    end=endpoint[0] if isinstance(endpoint,list) else endpoint
+                    info["inputs"][port]=extent(end,"inputs");typ,fmt=metadata(end,"inputs");info["input_types"][port]=typ
+                    if fmt:info["fixed_inputs"][port]=fmt
                 except (KeyError,IndexError,ValidationError):pass
             for port,endpoint in outputs.items():
-                try:info["widths"][port]=extent(endpoint,"widths")
+                try:
+                    info["widths"][port]=extent(endpoint,"widths");typ,fmt=metadata(endpoint,"outputs");info["output_types"][port]=typ
+                    if fmt:info["fixed_outputs"][port]=fmt
                 except (KeyError,ValidationError):pass
             result[n["id"]]=info
         except (ValueError,KeyError,TypeError,OSError,AttributeError):continue

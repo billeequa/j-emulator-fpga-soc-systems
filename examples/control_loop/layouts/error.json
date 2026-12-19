@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "Quantization comparison",
+  "mode": "plot",
+  "duration": "30us",
+  "sample_period": "100ns",
+  "bindings": {"plant":"plant","reference":"reference_plant","overflow":"pi.overflow"},
+  "traces": [
+    {"expression":"plant-reference","label":"Plant error"},
+    {"expression":"overflow","label":"Arithmetic overflow","style":"step"}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "checks": [
+    {"time":"1us","signal":"kp_reg","expected":12288}
+  ],
+  "capture": {
+    "duration":"30us",
+    "sample_period":"100ns",
+    "comparisons":[
+      {"actual":"plant","reference":"reference_plant","atol":0.001,"rtol":0},
+      {"actual":"pi.overflow","expected":0,"atol":0,"rtol":0}
+    ]
+  }
+}

@@ -3,7 +3,7 @@ from itertools import product
 import copy
 import math
 from .project import Project,ValidationError,ticks,_number
-from .accuracy import tolerances
+from .accuracy import tolerances,measure
 
 def experiment(project,config,*,trust=False):
     if not isinstance(config,dict) or config.get("schema",1)!=1:raise ValidationError("Experiment schema must be 1")
@@ -20,6 +20,20 @@ def experiment(project,config,*,trust=False):
     for a in actions:timeline.append((ticks(a.get("time_ps",a.get("time"))),0,a))
     for a in checks:timeline.append((ticks(a.get("time_ps",a.get("time"))),1,a))
     timeline.sort(key=lambda x:(x[0],x[1]))
+    capture=config.get("capture")
+    comparisons=[]
+    if capture is not None:
+        if not isinstance(capture,dict):raise ValidationError("Experiment capture must be an object")
+        duration=ticks(capture["duration"]);period=ticks(capture["sample_period"])
+        if period<1 or duration%period or duration//period+1>100001:raise ValidationError("Experiment capture requires a bounded uniform grid")
+        comparisons=capture.get("comparisons",[])
+        if not isinstance(comparisons,list) or not 1<=len(comparisons)<=32:raise ValidationError("Capture requires 1..32 comparisons")
+        for c in comparisons:
+            if not isinstance(c,dict) or not isinstance(c.get("actual"),str) or ("reference" in c)==("expected" in c):
+                raise ValidationError("Comparison requires actual and exactly one reference signal or expected value")
+            if "reference" in c and not isinstance(c["reference"],str):raise ValidationError("Reference must be a signal name")
+            if "expected" in c:_number(c["expected"],"expected")
+            tolerances(c)
     result=[];budget=config.get("max_events",100000)
     if type(budget)!=int or not 1<=budget<=10**9:raise ValidationError("Invalid experiment event budget")
     for combination in product(*axes.values()):
@@ -50,5 +64,26 @@ def experiment(project,config,*,trust=False):
                 item={"time_ps":t,"signal":sig,"expected":expected,"observed":actual,"absolute_tolerance":limit,"absolute_error":abs(actual-expected) if math.isfinite(abs(actual-expected)) else None,"passed":ok}
                 observations.append(item)
                 if not ok:failures.append(item)
-            result.append({"parameters":parameters,"passed":not failures,"observations":observations,"events":used,"final_time_ps":s.time_ps})
+            measurements=[]
+            if capture is not None:
+                from .execution import TRACE_CELLS
+                probes=list(dict.fromkeys(v for c in comparisons for v in (c["actual"],c.get("reference")) if v is not None))
+                if (duration//period+1)*(len(probes)+1)>TRACE_CELLS:raise ValidationError("Experiment capture exceeds trace limit")
+                if used>=budget:raise ValidationError("Experiment event limit")
+                rows=s.run(duration,probes,sample_period=period,max_events=budget-used);used+=s.last_run["events"]
+                for c in comparisons:
+                    atol,rtol=tolerances(c);pairs=[];bad=0;first=None
+                    for row in rows:
+                        actual=row[c["actual"]];ref=row[c["reference"]] if "reference" in c else c["expected"]
+                        error=abs(actual-ref);limit=atol+rtol*abs(ref)
+                        if not math.isfinite(limit):raise ValidationError("Comparison tolerance overflow")
+                        pairs.append((actual,ref))
+                        if error>limit:
+                            bad+=1
+                            if first is None:first={"time_ps":row["time_ps"],"actual":actual,"expected":ref}
+                    item={**c,**measure(pairs),"failed_samples":bad,"first_failure":first,"passed":bad==0}
+                    measurements.append(item)
+                    if bad:failures.append(item)
+            result.append({"parameters":parameters,"passed":not failures,"observations":observations,
+                           "measurements":measurements,"events":used,"final_time_ps":s.time_ps})
     return {"passed":all(r["passed"] for r in result),"cases":result}

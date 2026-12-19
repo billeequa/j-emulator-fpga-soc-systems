@@ -8,7 +8,7 @@
 #include <float.h>
 _Static_assert(sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024, "binary64 required");
 enum { CONST, CLOCK, COUNTER, REG, ADD, XOR, AND, OR, NOT, MUL, CALLBACK,
-       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B, MUX, EQ, LT, SLICE, CONCAT, ZERO_EXT, SIGN_EXT, ACCUM, MAC, SHIFT_REG, SYNC, ROM, PWM, EDGE, POWER_RESET, REAL_MUL, REAL_SUB, LINEAR_STATE, ODE, EXPR, FIR, SIGNED_LT, STATE_SPACE, STATE_VIEW, GENERATOR, WAVEFORM, MODULATOR, NOISE, REAL_DELAY, REAL_FIR, SAMPLED_ADC, SAMPLED_DAC, REAL_CLIP, REAL_SIN, REAL_COS, REAL_HYPOT, REAL_ATAN2, IQ_MULTIPLY, IQ_ROTATE, IQ_CONJUGATE, IQ_POLAR, IQ_CARTESIAN, RF_VIEW, TCP_EDGE, TCP_VIEW, REAL_IIR };
+       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B, MUX, EQ, LT, SLICE, CONCAT, ZERO_EXT, SIGN_EXT, ACCUM, MAC, SHIFT_REG, SYNC, ROM, PWM, EDGE, POWER_RESET, REAL_MUL, REAL_SUB, LINEAR_STATE, ODE, EXPR, FIR, SIGNED_LT, STATE_SPACE, STATE_VIEW, GENERATOR, WAVEFORM, MODULATOR, NOISE, REAL_DELAY, REAL_FIR, SAMPLED_ADC, SAMPLED_DAC, REAL_CLIP, REAL_SIN, REAL_COS, REAL_HYPOT, REAL_ATAN2, IQ_MULTIPLY, IQ_ROTATE, IQ_CONJUGATE, IQ_POLAR, IQ_CARTESIAN, RF_VIEW, TCP_EDGE, TCP_VIEW, REAL_IIR, FIXED, FIXED_VIEW };
 typedef uint64_t (*Callback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 typedef uint64_t (*TaskCallback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 typedef uint64_t (*ExprCallback)(const uint64_t *);
@@ -49,6 +49,7 @@ static void acquire(Sim *s,size_t i){Node *n=&s->nodes[i];s->storage[i].held_a=v
 #include "dynamics.c"
 static void mark(Sim *s,size_t i);
 #include "rf.c"
+#include "fixed.c"
 static uint64_t jittered(Node *n,Storage *m,uint64_t ideal){
     if(!n->param)return ideal;
     uint64_t j=n->param,offset=mix64(n->table[0]+UINT64_C(0x9e3779b97f4a7c15)*++m->count)%(2*j+1);
@@ -81,6 +82,8 @@ static uint64_t compute(Sim *s,size_t i) {
         case SAMPLED_ADC: case SAMPLED_DAC: case REAL_IIR: case REAL_CLIP: case REAL_SIN: case REAL_COS:
         case REAL_HYPOT: case REAL_ATAN2: case IQ_MULTIPLY: case IQ_ROTATE: case IQ_CONJUGATE:
         case IQ_POLAR: case IQ_CARTESIAN:return rf_compute(s,i,a,b,old);
+        case FIXED:return fixed_compute(s,i,a,b);
+        case FIXED_VIEW:return (s->storage[n->a].held_a>>p)&1;
         case RF_VIEW:return s->storage[n->a].held_a;
         case TCP_EDGE:n->external(s->v,s->time,s->storage[i].words);return s->storage[i].words[0];
         case TCP_VIEW:return s->storage[n->a].words[p];
@@ -162,7 +165,7 @@ Sim *jem_create(const Node *nodes,size_t n,const size_t *order,size_t count,cons
     for(size_t i=0;i<n;i++) {
         s->v[i]=nodes[i].init&nodes[i].mask;
         if(nodes[i].kind==SYNC)s->storage[i].aux=s->v[i];
-        if(nodes[i].kind==RAM || nodes[i].kind==FIFO || nodes[i].kind==FIR || nodes[i].kind==STATE_SPACE || nodes[i].kind==REAL_DELAY || nodes[i].kind==REAL_FIR || nodes[i].kind==REAL_IIR || nodes[i].kind==SAMPLED_ADC || nodes[i].kind==SAMPLED_DAC || nodes[i].kind==TCP_EDGE) {
+        if(nodes[i].kind==RAM || nodes[i].kind==FIFO || nodes[i].kind==FIR || nodes[i].kind==STATE_SPACE || nodes[i].kind==REAL_DELAY || nodes[i].kind==REAL_FIR || nodes[i].kind==REAL_IIR || nodes[i].kind==SAMPLED_ADC || nodes[i].kind==SAMPLED_DAC || nodes[i].kind==TCP_EDGE || nodes[i].kind==FIXED) {
             s->storage[i].depth=(size_t)nodes[i].param;
             s->storage[i].words=calloc(s->storage[i].depth?s->storage[i].depth:1,sizeof(uint64_t));
             if(!s->storage[i].words){jem_free(s);return NULL;}

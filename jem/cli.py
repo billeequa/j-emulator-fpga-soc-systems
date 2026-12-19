@@ -132,7 +132,12 @@ def main(argv=None):
                     result=evaluate(config,trace)
                 else:
                     with p.build(trust=a.trust) as s:
-                        trace,result=acquire(s,config,a.duration,a.sample_period,a.max_events)
+                        try:trace,result=acquire(s,config,a.duration,a.sample_period,a.max_events)
+                        except ValidationError as e:
+                            if a.save_trace and hasattr(e,"acquired_trace"):
+                                Path(a.save_trace).write_text(json.dumps(e.acquired_trace,allow_nan=False)+"\n")
+                                e.details.update(trace_path=str(Path(a.save_trace).resolve()),capture_preserved=True)
+                            raise
                         result["execution"]=s.last_run
                 if a.save_trace:
                     Path(a.save_trace).write_text(json.dumps(trace,allow_nan=False)+"\n")

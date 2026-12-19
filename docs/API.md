@@ -204,3 +204,8 @@ Capture uses bounded event-sample buffers and a threshold crossing (rising, fall
 ## RF, external processes and programmable instruments
 
 See [RF and TCP API](RF_TCP.md) for v0.6 source, sampled converter, IQ, virtual instrument, experiment and synchronous TCP interfaces.
+
+
+## Fixed-point DSP (v0.7)
+
+See [fixed-point DSP and experiment API](FIXED_DSP.md) for signed/unsigned fixed formats, rounding and saturation, native arithmetic/filter/controller blocks, latency and flags, and comparative capture metrics. `check` returns fixed configuration metadata and `state` provides raw/decoded fixed values; all traces and MMIO remain raw integer words unless explicitly converted to real.

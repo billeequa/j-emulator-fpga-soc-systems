@@ -1,0 +1,449 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "control_loop",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "small",
+      "resources": {
+        "logic": 25000,
+        "registers": 25000,
+        "dsp": 64,
+        "ram_bits": 524288
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "fabric_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "100ns"
+      },
+      "x": 30,
+      "y": 30
+    },
+    {
+      "id": "cpu_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "250ns"
+      },
+      "x": 30,
+      "y": 230
+    },
+    {
+      "id": "cpu",
+      "kind": "processor_mmio",
+      "device": null,
+      "params": {
+        "bus": "control",
+        "source": "src/processor/main.c",
+        "width": 16
+      },
+      "x": 250,
+      "y": 230
+    },
+    {
+      "id": "kp_reg",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 16
+      },
+      "x": 480,
+      "y": 30
+    },
+    {
+      "id": "kp",
+      "kind": "fixed_from_bits",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 14,
+        "signed": true
+      },
+      "x": 700,
+      "y": 30
+    },
+    {
+      "id": "kp_real",
+      "kind": "fixed_to_real",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 14,
+        "signed": true
+      },
+      "x": 930,
+      "y": 30
+    },
+    {
+      "id": "setpoint_reg",
+      "kind": "mmio_register",
+      "device": "fpga0",
+      "params": {
+        "width": 16
+      },
+      "x": 480,
+      "y": 230
+    },
+    {
+      "id": "setpoint",
+      "kind": "fixed_from_bits",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 14,
+        "signed": true
+      },
+      "x": 700,
+      "y": 230
+    },
+    {
+      "id": "setpoint_real",
+      "kind": "fixed_to_real",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 14,
+        "signed": true
+      },
+      "x": 930,
+      "y": 230
+    },
+    {
+      "id": "ki",
+      "kind": "fixed_constant",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 14,
+        "signed": true,
+        "value": 0.0625
+      },
+      "x": 700,
+      "y": 430
+    },
+    {
+      "id": "plant",
+      "kind": "linear_state",
+      "device": null,
+      "params": {
+        "coefficient": -500000,
+        "gain": 500000
+      },
+      "x": 30,
+      "y": 660
+    },
+    {
+      "id": "adc",
+      "kind": "sampled_adc",
+      "device": null,
+      "params": {
+        "width": 16,
+        "minimum": -1,
+        "maximum": 0.999969482421875,
+        "encoding": "twos_complement",
+        "latency_cycles": 1
+      },
+      "x": 250,
+      "y": 660
+    },
+    {
+      "id": "adc_q",
+      "kind": "fixed_from_bits",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 15,
+        "signed": true
+      },
+      "x": 480,
+      "y": 660
+    },
+    {
+      "id": "error",
+      "kind": "fixed_subtract",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 14,
+        "signed": true,
+        "input_format": {
+          "width": 16,
+          "fraction": 14,
+          "signed": true
+        },
+        "b_format": {
+          "width": 16,
+          "fraction": 15,
+          "signed": true
+        }
+      },
+      "x": 700,
+      "y": 660
+    },
+    {
+      "id": "pi",
+      "kind": "fixed_pi",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 15,
+        "signed": true,
+        "input_format": {
+          "width": 16,
+          "fraction": 14,
+          "signed": true
+        },
+        "b_format": {
+          "width": 16,
+          "fraction": 14,
+          "signed": true
+        }
+      },
+      "x": 930,
+      "y": 660
+    },
+    {
+      "id": "dac_word",
+      "kind": "fixed_to_bits",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 15,
+        "signed": true
+      },
+      "x": 1160,
+      "y": 660
+    },
+    {
+      "id": "dac",
+      "kind": "sampled_dac",
+      "device": null,
+      "params": {
+        "width": 16,
+        "minimum": -1,
+        "maximum": 0.999969482421875,
+        "encoding": "twos_complement",
+        "latency_cycles": 1
+      },
+      "x": 1390,
+      "y": 660
+    },
+    {
+      "id": "command",
+      "kind": "fixed_to_real",
+      "device": "fpga0",
+      "params": {
+        "width": 16,
+        "fraction": 15,
+        "signed": true
+      },
+      "x": 1160,
+      "y": 860
+    },
+    {
+      "id": "reference_plant",
+      "kind": "linear_state",
+      "device": null,
+      "params": {
+        "coefficient": -500000,
+        "gain": 500000
+      },
+      "x": 30,
+      "y": 1100
+    },
+    {
+      "id": "reference_adc",
+      "kind": "real_delay",
+      "device": null,
+      "params": {
+        "cycles": 1
+      },
+      "x": 250,
+      "y": 1100
+    },
+    {
+      "id": "reference_error",
+      "kind": "real_subtract",
+      "device": null,
+      "params": {},
+      "x": 480,
+      "y": 1100
+    },
+    {
+      "id": "reference_pi",
+      "kind": "python_state",
+      "device": null,
+      "params": {
+        "source": "src/environment/reference.py",
+        "param": 0.0625
+      },
+      "x": 700,
+      "y": 1100
+    },
+    {
+      "id": "reference_dac",
+      "kind": "real_delay",
+      "device": null,
+      "params": {
+        "cycles": 1
+      },
+      "x": 930,
+      "y": 1100
+    }
+  ],
+  "connections": [
+    {
+      "from": "kp_reg.out",
+      "to": "kp.a"
+    },
+    {
+      "from": "kp.out",
+      "to": "kp_real.a"
+    },
+    {
+      "from": "setpoint_reg.out",
+      "to": "setpoint.a"
+    },
+    {
+      "from": "setpoint.out",
+      "to": "setpoint_real.a"
+    },
+    {
+      "from": "cpu_clk.out",
+      "to": "cpu.clk"
+    },
+    {
+      "from": "plant.out",
+      "to": "adc.a"
+    },
+    {
+      "from": "adc.out",
+      "to": "adc_q.a"
+    },
+    {
+      "from": "setpoint.out",
+      "to": "error.a"
+    },
+    {
+      "from": "adc_q.out",
+      "to": "error.b"
+    },
+    {
+      "from": "error.out",
+      "to": "pi.a"
+    },
+    {
+      "from": "kp.out",
+      "to": "pi.b"
+    },
+    {
+      "from": "ki.out",
+      "to": "pi.c"
+    },
+    {
+      "from": "pi.out",
+      "to": "dac_word.a"
+    },
+    {
+      "from": "dac_word.out",
+      "to": "dac.a"
+    },
+    {
+      "from": "dac.out",
+      "to": "plant.a"
+    },
+    {
+      "from": "pi.out",
+      "to": "command.a"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "plant.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "adc.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "pi.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "dac.clk"
+    },
+    {
+      "from": "reference_plant.out",
+      "to": "reference_adc.a"
+    },
+    {
+      "from": "reference_adc.out",
+      "to": "reference_error.b"
+    },
+    {
+      "from": "setpoint_real.out",
+      "to": "reference_error.a"
+    },
+    {
+      "from": "reference_error.out",
+      "to": "reference_pi.a"
+    },
+    {
+      "from": "kp_real.out",
+      "to": "reference_pi.b"
+    },
+    {
+      "from": "reference_pi.out",
+      "to": "reference_dac.a"
+    },
+    {
+      "from": "reference_dac.out",
+      "to": "reference_plant.a"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "reference_plant.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "reference_adc.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "reference_pi.clk"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "reference_dac.clk"
+    }
+  ],
+  "buses": {
+    "control": {
+      "latency": "50ns",
+      "registers": [
+        {
+          "address": 4096,
+          "node": "kp_reg",
+          "access": "rw"
+        },
+        {
+          "address": 4100,
+          "node": "setpoint_reg",
+          "access": "rw"
+        },
+        {
+          "address": 4104,
+          "node": "dac_word",
+          "access": "ro"
+        }
+      ]
+    }
+  }
+}

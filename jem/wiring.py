@@ -33,6 +33,10 @@ def wire_graph(nodes,ids,wires,aliases):
         j=ids[b];dst=nodes[j];typ,w=input_spec(dst,p)
         i=source_index(wire["from"]);src=nodes[i]
         if src["type"]!=typ:raise ValidationError(f"Type mismatch: {wire['from']} ({src['type']}) -> {dest} ({typ})")
+        expected=dst.get("fixed_inputs",{}).get(p); offered=src.get("fixed_format")
+        if expected!=offered:
+            raise ValidationError(f"Fixed format mismatch: {wire['from']} ({offered}) -> {dest} ({expected}); use explicit fixed cast or bits conversion")
+        if selection and expected:raise ValidationError(f"Use a bits conversion before packing fixed input {dest}")
         if selection:
             hi,lo=selection
             if typ!="uint" or hi>=w:raise ValidationError(f"Invalid destination bit range {wire['to']}")

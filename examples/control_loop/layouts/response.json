@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "name": "Feedback response",
+  "mode": "plot",
+  "duration": "30us",
+  "sample_period": "100ns",
+  "bindings": {"target":"setpoint_real","plant":"plant","reference":"reference_plant","command":"command","overflow":"pi.overflow"},
+  "traces": [
+    {"expression":"target","label":"Setpoint","style":"step"},
+    {"expression":"plant","label":"Fixed-point loop"},
+    {"expression":"reference","label":"Floating reference"},
+    {"expression":"command","label":"Control output"}
+  ]
+}

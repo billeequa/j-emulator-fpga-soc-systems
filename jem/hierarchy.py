@@ -61,7 +61,8 @@ def expand(data,root):
                     i,o=interface(node["params"]);allowed=list(o) if output else [*i,"clk"]
                 if output:
                     from .rf import extra_outputs
-                    allowed=[*allowed,*extra_outputs(kind,node["params"])]
+                    from .fixed import outputs as fixed_outputs
+                    allowed=[*allowed,*extra_outputs(kind,node["params"]),*fixed_outputs(kind)]
                 if kind=="state_space" and output:allowed=["out",*[f"x{i}" for i in range(len(node["params"].get("x0",[])))]]
                 if name in hdl:
                     allowed=["out",hdl[name]["output"]] if output else list(hdl[name]["inputs"])

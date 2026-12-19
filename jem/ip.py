@@ -53,6 +53,8 @@ def configure(n):
         n["param"]=_number(p.get("gain",1),id)
 
 def resources(n,r):
+    from .fixed import KINDS,resources as fixed_resources
+    if n["kind"] in KINDS:return fixed_resources(n,r)
     k=n["lowered"];w=n["width"]
     if k=="mmio_register" or "clk" in n["ports"]:r["registers"]+=w
     if k in ("counter","add","subtract","xor","and","or","not","register_enable","shift_left","shift_right","reset_register","reset_counter","mux","equal","less_than","signed_less_than","accumulator","mac","shift_register","edge_detect","pwm"):
@@ -82,16 +84,20 @@ def describe(node,root):
     configure_rf(n,root)
     from .tcp import configure as configure_tcp
     configure_tcp(n)
+    from .fixed import configure as configure_fixed,outputs as fixed_outputs
+    configure_fixed(n)
     ports=n.get("ports",CATALOG[k][1])
     w=n["width"]
     widths={"out":w,**{key:bits for key,(_,bits) in extra_outputs(k,p).items()}}
+    widths.update({key:1 for key in fixed_outputs(k)})
     if k=="tcp_component":widths={name:w for name,(_,w) in n["output_specs"].items()}
     if k=="fifo":widths.update(level=n["param"].bit_length(),empty=1,full=1)
     if k=="state_space":widths.update({f"x{i}":64 for i in range(n["param"])})
     types={port:("clock" if k=="clock" else "real" if k in REAL else "uint") for port in widths}
     types.update({port:spec[0] for port,spec in extra_outputs(k,p).items()})
     types.update({port:spec[0] for port,spec in n.get("output_specs",{}).items()})
-    return {"ports":ports,"outputs":list(widths),"inputs":{port:input_spec(n,port)[1] for port in ports},
+    if n.get("type")=="real":types["out"]="real"
+    return {"fixed_format":n.get("fixed_format"),"fixed_outputs":{"out":n["fixed_format"]} if "fixed_format" in n else {},"fixed_inputs":n.get("fixed_inputs",{}),"ports":ports,"outputs":list(widths),"inputs":{port:input_spec(n,port)[1] for port in ports},
             "input_types":{port:input_spec(n,port)[0] for port in ports},
             "widths":widths,"clock":"clk" if "clk" in ports else None,"real":n.get("type")=="real" or k in REAL,
             "output_types":types}
