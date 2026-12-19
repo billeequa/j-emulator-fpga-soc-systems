@@ -56,7 +56,9 @@ def elaborate(self,policy=None):
             n["param"]=depth
         if k in PLUGINS or k in ("verilog","verilog_seq"):
             n["source"]=safe_source(self.path.parent,p.get("source"))
-            if k in PLUGINS: n["param"]=_number(p.get("param",0),id) if k in REAL else _uint(p.get("param",0),64,id)
+            if k in PLUGINS:
+                if p.get("checkpoint") not in (None,"stateless"):raise ValidationError(f"{id}: checkpoint must be stateless or omitted")
+                n["param"]=_number(p.get("param",0),id) if k in REAL else _uint(p.get("param",0),64,id)
         configure(n)
         configure_rf(n,self.root)
         configure_tcp(n)

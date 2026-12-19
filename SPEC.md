@@ -406,3 +406,29 @@ Provide manufacturer-source-linked, revisioned device profiles and custom profil
 Treat the versioned CLI and common project APIs as first-class authoring interfaces. Provide an in-repository, CLI-readable guide to internal layers, operations, typed endpoints, units, errors and readback contracts. Discover block parameter schemas and actual configured port/timing metadata without examining implementation code. Keep source files in their language workspaces; batch graph mutations, validate their final result, make revision checks explicit and publish one saved manifest. Provide nonmutating previews, structured local diagnostics including offered/expected types, and concise mutation results. Report unsupported/elaboration failures explicitly; do not silently cast or wire signals.
 
 Support bounded graph queries, public aliases, consumer and dependency inspection, device resources and clock domains, deterministic graphical layouts, diffs and authored source identities. Keep simulation measurements, comparisons and assertions near the simulator; expose counts, windows, time/error limits, pass/fail and execution diagnostics without requiring raw trace transfer. Preserve bounded trace export and allow reproducible reanalysis. A local shared session should let GUI and CLI act on the same running state, and optionally manage explicitly trusted independent model processes. Keep these facilities dependency-free and separate from future native scheduling optimization, checkpoint/replay and validated multirate reductions. Distinguish sampled results from continuous guarantees and ensure numerical tests accompany new behavior.
+
+
+## 17. Reproducible execution and debugging
+
+Save explicit, versioned settled-event state, including native node/storage
+state, exact clock event schedules and remainders, numerical held inputs,
+noise state, pending modeled processor transactions, queues and interrupt/task
+state. Never serialize native pointers as durable state. Imported models must
+either assert that all state is in their typed interface or provide explicit
+state hooks; arbitrary host process state is not inferred. Record the engine
+and authored model identities, clock/solver settings, initial conditions,
+seeds and virtual time. Reject incompatible identities and corrupt data.
+Checkpoint restore need not be cross-version or cross-platform.
+
+Separately support bounded deterministic replay using recorded effective
+external model requests and responses and logged runtime mutating operations,
+checking action boundaries and result/state hashes without re-running external
+peers. This does not reproduce undisclosed external side effects or constitute
+live distributed checkpointing. Use event-boundary conditional breakpoints and
+watch history, targeted internal-state queries and exact-digital/tolerance
+real trace comparisons. Provide shared CLI/browser/Python readbacks with
+termination reason, limits, dropped records and failure location. Keep all
+generated run artifacts outside authored sources; do not make instrumentation
+silently change the execution model. Explicitly document trusted artifact and
+state contracts and retention limits. Maintain independent numerical and
+mixed-domain regressions including restored-vs-uninterrupted traces.

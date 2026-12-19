@@ -1,6 +1,7 @@
 #ifndef JEM_MODEL_API_H
 #define JEM_MODEL_API_H
 #include <stdint.h>
+#include <stddef.h>
 /* J-Emulator native task ABI v2. Host C, explicit virtual timing.
  * No real pointer dereferences into a modeled address space.
  */
@@ -32,4 +33,11 @@ typedef struct {
  * Return normally; the next dispatch occurs only after request completion.
  */
 void jem_task(const JemTaskInput *in, JemTaskOutput *out);
+/* Optional checkpoint contract. Model owns its serialization, no pointers.
+ * All three symbols must be exported; return 0 on success. Maximum 1 MiB.
+ * Pure callbacks can instead declare checkpoint="stateless" in project params.
+ */
+size_t jem_state_size(void);
+int jem_save_state(void *buffer, size_t size);
+int jem_load_state(const void *buffer, size_t size);
 #endif

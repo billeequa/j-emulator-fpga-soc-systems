@@ -44,7 +44,7 @@ def schema(kind):
     if k in ("integrator","linear_state","python_ode","c_ode","state_space"):add(max_step=time(description="Optional maximum permitted solver interval"))
     if k in PLUGINS or k in ("verilog","verilog_seq","subsystem"):add(source=source());example(source={"python":"src/environment/model.py","c":"src/environment/model.c","processor":"src/processor/task.c","fpga":"src/fpga/module.v"}.get(CATALOG[k][2],"components/block.json"))
     if k in PLUGINS:
-        add(param=spec("number" if k in REAL else "word",0))
+        add(param=spec("number" if k in REAL else "word",0),checkpoint=spec("string",description="Optional stateless assertion; otherwise explicit state hooks required"))
         example(source=("src/processor/task.c" if CATALOG[k][2]=="processor" else "src/environment/model."+("py" if k.startswith("python") else "c")))
     if k in ("verilog","verilog_seq"):add(parameters=spec("object",{}),initials=spec("object",{}))
     if k=="subsystem":example(source="components/block.json")

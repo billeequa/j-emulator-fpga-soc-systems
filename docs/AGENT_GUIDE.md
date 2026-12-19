@@ -1,4 +1,4 @@
-# J-Emulator agent guide (v0.8.1)
+# J-Emulator agent guide (v0.8.2)
 
 This is the entry point for CLI agents developing a saved project. Run `python -m jem agent-guide --text` for this document; `python -m jem agent-guide --commands` adds live CLI usage and flags in JSON. `python -m jem --version` identifies the installed release. No proprietary simulators or third-party packages are needed.
 
@@ -16,6 +16,7 @@ This is the entry point for CLI agents developing a saved project. Run `python -
 | `jem/project.py`, `graph.py`, `hierarchy.py`, `wiring.py` | Shared project API and final authoritative graph elaboration, flattening and validation. |
 | `jem/ip.py`, `metadata.py`, `fixed.py`, `stream.py`, `rf.py` | IP configuration, discoverable parameter descriptions and typed port/timing metadata. |
 | `jem/kernel.c`, native C modules, `sim.py`, `execution.py` | Deterministic event kernel, native execution, C/Python callbacks and bounded observations. |
+| `jem/repro.py`, `checkpoint.c`, `debug.py` | Checkpoint/replay contracts, run manifests and bounded debugger. |
 | `jem/agent_edit.py`, `agent_graph.py`, `measurement.py` | Transactional project editing, targeted graph queries, diagnostics and sampled verification. |
 | `jem/cli.py`, `webserver.py`, `session.py`, `tcp.py` | CLI, browser and external control interfaces; same project/kernel functions. |
 
@@ -146,6 +147,31 @@ Optional `experiments/services.json` lists explicitly trusted independent Python
 
 The managed session launches them as ordinary Python processes without a shell, waits for the declared stdout readiness marker, saves logs under `runs/services/`, and stops the child processes when it exits. No additional package or agent framework. Review scripts, paths and ports before using --trust. Do not start a second simulator against the same single-session peer. Readiness markers are not a health-monitoring or hard real-time guarantee.
 
+## Reproducibility and debugging
+
+See [REPRODUCIBILITY.md](REPRODUCIBILITY.md) for detailed artifact/API contracts.
+`run --checkpoint-out FILE` saves settled native/model/bus state;
+`run --restore FILE` continues from its time. Imported models require explicit
+stateless opt-in or state hooks; live TCP checkpoint is unsupported.
+`run --record FILE` captures effective model exchanges and successful actions;
+`replay PROJECT FILE --trust` checks request/result and final state hashes
+without running external model code or peers. Recording must start at zero.
+`run --manifest FILE` saves pinned identity, timing and final state digest.
+Artifacts are trusted and same-build/host only; recording and checkpoint modes
+are separate. Files are bounded and integrity checked.
+
+| Command | Readback |
+|---|---|
+| `until PROJECT '{"signal":"count","op":"eq","value":3}' --duration 100ns --watch clk` | matched, termination, time_ps, value, bounded change history, dropped count, execution. Timeout exits 1. |
+| `state-inspect PROJECT SIGNAL --offset 0 --limit 32` | time, value/raw, next event, paged internal storage + task state. Optionally --restore or --duration. |
+| `compare-traces PROJECT A.json B.json` | passed, comparisons, failures, real error metrics; exact digital and time grid. |
+
+Session actions `until`, `state_inspect`, `history` (limit/offset/issuer/bus),
+`record_start` (reset=true to replace), `record_save`, `checkpoint_save`,
+`checkpoint_restore` and `run_manifest` use common APIs. Named files live
+under runs/. Browser debug panel uses the same actions. Restore swaps a fresh
+instance into the session only on success.
+
 ## Boundaries
 
-v0.8.1 improves the development interface, not the scope of the supported HDL or physics. Full ARM emulation, compiled multirate reductions, general checkpoints/replay, unbounded streaming trace storage, per-native-node performance sampling and placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.
+v0.8.2 improves reproducibility, not the scope of the supported HDL or physics. Full ARM emulation, compiled multirate reductions, general live distributed checkpoints, unbounded streaming trace storage, per-native-node performance sampling and placement/routing remain future work. Python remains the scripting language; there is no extra agent runtime. Keep numerical verification, resource estimates, and physical validation distinct.

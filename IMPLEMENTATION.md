@@ -1,4 +1,4 @@
-# Implementation status — v0.8.1
+# Implementation status — v0.8.2
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -11,8 +11,8 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 | HDL | Validated two-state Verilog subset; signed expressions, parameters, multiple outputs/internal nets, continuous assignments and clocked nonblocking control flow | Instances, generate and four-state logic |
 | Targets | Pinned custom and named Cyclone V SX/Artix-7 profiles; shape-aware RAM/DSP estimates and nonmutating retarget | More devices, physical constraints and timing |
 | Environment | Binary64, analytic RF and arbitrary waveforms, noise, IQ arithmetic, real FIR/IIR, sampled delays and converters, Euler/exact scalar/RK4 solvers | Continuous delay, richer RF channels, nonlinear vector/adaptive dynamics |
-| Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments, sweeps and windowed comparison metrics; independent rational fixed-point tests | Full replay manifests and independent hardware comparisons |
-| Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts, grid preflight, line-plot zoom/cursor | Streaming capture, replay, richer GUI |
+| Verification | Analytic error/convergence, exact digital/real comparisons, reference fixtures, execution equivalence, experiments, sweeps and windowed comparison metrics; independent rational fixed-point tests | Cross-version replay and independent hardware comparisons |
+| Instrumentation | Bounded traces, FFT, mathematical XY/time/FFT/transfer/spectrogram/latency instruments and saved layouts, grid preflight, line-plot zoom/cursor | Streaming capture, richer GUI |
 | Clients | JSON CLI, Python API, browser editor, shared browser/CLI session, TCP control; transactional batches, live IP descriptions, graph queries and scalar measurements | Manual GUI testing, richer native profiling |
 | External processes | Synchronous named typed TCP ports; separate Python processor with MMIO; managed reviewed Python peer startup/logs/cleanup | Asynchronous and real-time pacing, bulk transfer and replay |
 
@@ -32,6 +32,19 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Shared integer-picosecond event time; coincident rising edges sample old register outputs and commit together.
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
+
+## v0.8.2 verification
+- 110 automated tests passed, including restored-vs-uninterrupted traces across storage, DSP, RF, fractional/jittered clocks, native task state, Python/C hooks, offline TCP replay and bounded debugging. Independent numerical suite passed; browser JS syntax checked, visual testing outstanding.
+
+- Native/event-boundary checkpoints restore storage, rational clocks, held
+  numerical state, pipeline state, jitter/noise and pending MMIO. Explicit
+  C/Python state hooks or reviewed stateless opt-in; live TCP state is rejected.
+- Bounded recording/replay compares request/response sequences, action results
+  and final state hash. Tested offline after the TCP peer exits. Artifacts pin
+  model/engine/host identity; no cross-release portability or hidden state claims.
+- Conditional execution, bounded watch history, paged raw storage inspection,
+  exact-time trace comparison, manifests, CLI and shared browser debug actions.
+  See [contracts and limitations](docs/REPRODUCIBILITY.md).
 
 ## v0.8.1 verification
 

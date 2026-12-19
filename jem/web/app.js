@@ -132,3 +132,19 @@ window.addEventListener("resize",drawMath);
 $("mathPlot").addEventListener("pointerdown",e=>{if(!mathExtent||mathResult?.heatmap)return;const {xmin,xmax,l,rr}=mathExtent;const x=e.clientX-$("mathPlot").getBoundingClientRect().left;if(x>=l&&x<=rr){mathCursor=xmin+(x-l)/(rr-l)*(xmax-xmin);drawMath()}});
 $("mathPlot").addEventListener("wheel",e=>{if(!mathExtent||mathResult?.heatmap)return;e.preventDefault();const {xmin,xmax,l,rr,full}=mathExtent;const x=e.clientX-$("mathPlot").getBoundingClientRect().left;const ratio=Math.max(0,Math.min(1,(x-l)/(rr-l)));const span=Math.min(full[1]-full[0],(xmax-xmin)*(e.deltaY>0?1.25:.8));const anchor=xmin+ratio*(xmax-xmin);const lo=Math.max(full[0],Math.min(full[1]-span,anchor-ratio*span));mathZoom=[lo,lo+span];drawMath()},{passive:false});
 $("plotResetView").onclick=()=>{mathZoom=null;mathCursor=null;$("plotCursor").textContent="";drawMath()};
+
+async function debugAction(action,args={},refresh=false){
+  if(scope)throw Error("Return to project to debug");
+  await save();
+  const r=await api(action,{...args,trust:$("trust").checked});
+  $("debugReadback").textContent=JSON.stringify(r,null,2);
+  if(refresh){const state=await api("state",{});values=state.values;time=state.time_ps;trace=[];graph();signals();draw()}
+  status(action==="until"?(r.matched?"Condition reached":"Duration reached without condition"):"Debug operation complete");
+}
+$("debugUntil").onclick=()=>task(()=>debugAction("until",{condition:{signal:$("debugSignal").value,op:$("debugOp").value,value:$("debugValue").value},duration:$("duration").value,watch:[...show].slice(0,64)},true));
+$("debugInspect").onclick=()=>task(()=>debugAction("state_inspect",{signal:$("debugSignal").value}));
+$("debugSave").onclick=()=>task(()=>debugAction("checkpoint_save",{name:$("debugName").value}));
+$("debugRestore").onclick=()=>task(()=>debugAction("checkpoint_restore",{name:$("debugName").value},true));
+$("recordStart").onclick=()=>task(async()=>{if(confirm("Reset simulation and start a new recording?"))await debugAction("record_start",{reset:true},true)});
+$("recordSave").onclick=()=>task(()=>debugAction("record_save",{name:$("debugName").value}));
+$("manifestSave").onclick=()=>task(()=>debugAction("run_manifest",{name:$("debugName").value}));

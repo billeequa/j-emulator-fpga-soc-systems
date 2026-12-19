@@ -285,3 +285,4 @@ size_t jem_bad(Sim *s){return s->bad;}
 uint64_t jem_bad_time(Sim *s){return s->bad_time;}
 void jem_incremental(Sim *s,int enabled){s->incremental=enabled;}
 #include "batch.c"
+#include "checkpoint.c"

@@ -169,6 +169,9 @@ def serve_control(project,port=8767,*,trust=False,once=False,ready=None):
             from .measurement import evaluate as measured
             return measured(args["definition"],trace)
         if sim is None:sim=project.build(trust=trust)
+        if action=="until":return sim.until(args["condition"],args["duration"],watch=args.get("watch",[]),history=args.get("history",100),max_events=args.get("max_events",100000))
+        if action=="state_inspect":return sim.inspect_state(args["signal"],args.get("offset",0),args.get("limit",32))
+        if action=="history":return sim.transaction_history(args.get("limit",100),args.get("offset",0),args.get("issuer"),args.get("bus"))
         if action=="state":return sim.state()
         if action=="peek":return {"time_ps":sim.time_ps,"values":{name:sim.peek(name) for name in args["signals"]}}
         if action=="set":sim.set(args["signal"],args["value"]);return sim.state()

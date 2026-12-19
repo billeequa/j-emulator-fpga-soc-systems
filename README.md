@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.8.1 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.8.2 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -32,6 +32,15 @@ python3 -m jem signals examples/digital --filter '*count*'
 ```
 
 Use `apply PROJECT operations.json --dry-run` to stage a batch of edits and inspect its diagnostics/diff; omit dry-run to publish one revision. `--create PROFILE` creates a new project, `--full` optionally returns the manifest. `measure` returns bounded scalar metrics and assertions. `session PROJECT --trust` and `call ACTION --args JSON` let a CLI agent operate the same local simulation as the browser, including optional reviewed Python peers. Existing individual commands remain available; `--compact` before a command reduces readback.
+
+## Reproducible runs and debugging
+
+Use `run --checkpoint-out FILE` and `run --restore FILE` to continue supported
+models from an event boundary; `--record FILE` and `replay PROJECT FILE` reproduce
+recorded callback inputs/outputs without connecting to live peers. Use
+`--manifest FILE`, `until`, `state-inspect` and `compare-traces` for targeted
+verification. See [reproducibility and debugging](docs/REPRODUCIBILITY.md) for
+trusted state contracts, artifact limits and session actions.
 
 ## Projects are folders
 

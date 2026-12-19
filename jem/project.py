@@ -347,6 +347,6 @@ class Project:
         return elaborate(self,policy)
     def check(self,policy=None):
         return self.elaborate(policy)[2]
-    def build(self,policy=None,trust=False):
+    def build(self,policy=None,trust=False,*,record=False,replay=None):
         from .sim import Simulation
-        return Simulation(self,policy,trust)
+        return Simulation(self,policy,trust,record=record,replay=replay)

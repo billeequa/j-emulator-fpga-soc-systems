@@ -8,6 +8,7 @@ from .sim import export_csv
 from .instrument import capture, sample, spectrum
 from .accuracy import verify, numerical_report
 from .benchmark import benchmark
+from . import __version__
 
 def demo(path,profile="unconstrained"):
     p=Project.new(path,profile)
@@ -25,9 +26,9 @@ def readval(s):
     except json.JSONDecodeError: return s
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.8.1")
+    parser=argparse.ArgumentParser(prog="python -m jem",description=f"Standalone virtual hardware lab v{__version__}")
     parser.add_argument("--compact",action="store_true",help="Return mutation/observation summaries instead of full state")
-    parser.add_argument("--version",action="version",version="0.8.1")
+    parser.add_argument("--version",action="version",version=__version__)
     sub=parser.add_subparsers(dest="command",required=True)
     p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",default="unconstrained"); p.add_argument("--demo",action="store_true")
     p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
@@ -51,6 +52,11 @@ def main(argv=None):
     p.add_argument("--engine",choices=["auto","native","reference"],default="auto")
     p.add_argument("--max-events",type=int,default=100000);p.add_argument("--max-samples",type=int,default=100001)
     p.add_argument("--sample-period");p.add_argument("--no-trace",action="store_true");p.add_argument("--profile-callbacks",action="store_true")
+    p.add_argument("--checkpoint-out");p.add_argument("--restore");p.add_argument("--record");p.add_argument("--manifest")
+    p=sub.add_parser("replay");p.add_argument("path");p.add_argument("record");p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("until");p.add_argument("path");p.add_argument("condition",help="JSON condition object");p.add_argument("--duration",required=True);p.add_argument("--watch",action="append",default=[]);p.add_argument("--history",type=int,default=100);p.add_argument("--max-events",type=int,default=100000);p.add_argument("--restore");p.add_argument("--checkpoint-out");p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("state-inspect");p.add_argument("path");p.add_argument("signal");p.add_argument("--restore");p.add_argument("--duration",default="0ps");p.add_argument("--offset",type=int,default=0);p.add_argument("--limit",type=int,default=32);p.add_argument("--trust",action="store_true")
+    p=sub.add_parser("compare-traces");p.add_argument("path");p.add_argument("expected");p.add_argument("observed");p.add_argument("--atol",type=float,default=1e-9);p.add_argument("--rtol",type=float,default=1e-9)
     p=sub.add_parser("verify");p.add_argument("path");p.add_argument("reference");p.add_argument("--trust",action="store_true")
     p.add_argument("--engine",choices=["auto","native","reference"],default="auto");p.add_argument("--max-events",type=int,default=100000)
     sub.add_parser("accuracy")
@@ -83,7 +89,7 @@ def main(argv=None):
             document=Path(__file__).resolve().parents[1]/"docs"/"AGENT_GUIDE.md"
             content=document.read_text(encoding="utf-8")
             if a.text and not a.commands:print(content,end="");return 0
-            result={"version":"0.8.1","format":"markdown","document":str(document),"text":content}
+            result={"version":__version__,"format":"markdown","document":str(document),"text":content}
             if a.commands:result["commands"]={name:{"usage":p.format_usage().strip(),"help":p.format_help()} for name,p in sorted(sub.choices.items())}
         elif a.command=="accuracy":
             result=numerical_report();exit_code=0 if result["passed"] else 1
@@ -113,7 +119,7 @@ def main(argv=None):
         elif a.command=="call":
             from .session import call
             result=call(a.port,a.action,json.loads(a.args))
-            if a.command=="call" and isinstance(result,dict) and result.get("passed") is False:exit_code=1
+            if a.command=="call" and isinstance(result,dict) and (result.get("passed") is False or result.get("matched") is False):exit_code=1
         elif a.command=="session":
             from .session import serve_managed
             serve_managed(a.path,a.port,trust=a.trust);return 0
@@ -209,7 +215,7 @@ def main(argv=None):
             elif a.command in ("check","resources"): result=p.check(a.policy)
             elif a.command=="capture":
                 with p.build(trust=a.trust) as s:
-                    result=capture(s,a.duration,a.probe,a.trigger,a.threshold,a.edge,a.pre,a.post)
+                    result=s.capture(a.duration,a.probe,a.trigger,a.threshold,a.edge,a.pre,a.post)
                     if a.csv and result["trace"]:export_csv(a.csv,result["trace"])
             elif a.command=="spectrum":
                 with p.build(trust=a.trust) as s:
@@ -238,10 +244,29 @@ def main(argv=None):
             elif a.command=="verify":
                 result=verify(p,json.loads(Path(a.reference).read_text()),trust=a.trust,engine=a.engine,max_events=a.max_events)
                 exit_code=0 if result["passed"] else 1
+            elif a.command=="replay":
+                from .repro import replay,read
+                result=replay(p,read(a.record,"record"),a.trust);exit_code=0 if result["passed"] else 1
+            elif a.command=="compare-traces":
+                from .debug import compare
+                result=compare(p,json.loads(Path(a.expected).read_text()),json.loads(Path(a.observed).read_text()),a.atol,a.rtol)
+                exit_code=0 if result["passed"] else 1
+            elif a.command in ("until","state-inspect"):
+                with p.build(trust=a.trust) as s:
+                    if a.restore:s.restore_checkpoint(a.restore)
+                    if a.command=="until":
+                        result=s.until(json.loads(a.condition),a.duration,watch=a.watch,history=a.history,max_events=a.max_events)
+                        if a.checkpoint_out:result["checkpoint"]=s.save_checkpoint(a.checkpoint_out)
+                        exit_code=0 if result["matched"] else 1
+                    else:
+                        if ticks(a.duration):s.run(a.duration,trace=False)
+                        result=s.inspect_state(a.signal,a.offset,a.limit)
             elif a.command=="run":
+                if a.record and (a.restore or a.checkpoint_out):raise ValidationError("Record and live checkpoint modes are separate")
                 if a.no_trace and a.csv:raise ValidationError("CSV requires tracing")
                 if a.clock and (a.csv or a.sample_period):raise ValidationError("Clock stepping does not collect traces")
-                with p.build(a.policy,trust=a.trust) as s:
+                with p.build(a.policy,trust=a.trust,record=bool(a.record)) as s:
+                    if a.restore:s.restore_checkpoint(a.restore)
                     if a.clock:
                         result=s.step(a.clock,a.edges,max_events=a.max_events,engine=a.engine)
                     else:
@@ -253,6 +278,11 @@ def main(argv=None):
                         if a.csv:result["trace_path"]=str(Path(a.csv).resolve())
                     result["execution"]=s.last_run
                     if a.transactions:result["transactions"]=s.transactions();result["registers"]=s.registers()
+                    if a.checkpoint_out:result["checkpoint"]=s.save_checkpoint(a.checkpoint_out)
+                    if a.record:result["record"]=s.save_record(a.record)
+                    if a.manifest:
+                        from .repro import write,manifest
+                        result["manifest"]=write(a.manifest,"manifest",manifest(s,{k:v for k,v in vars(a).items() if k not in ("path","command","manifest","record","checkpoint_out","csv")}))
         if a.compact and isinstance(result,dict):
             if {"nodes","connections","revision"}<=result.keys():
                 result={"name":result.get("name"),"revision":result["revision"],"nodes":len(result["nodes"]),"connections":len(result["connections"])}

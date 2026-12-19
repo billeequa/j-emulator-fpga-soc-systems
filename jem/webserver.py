@@ -156,11 +156,39 @@ class Workspace:
         if action=="check": return p.check()
         if action=="reset":
             self.close(); return {"time_ps":0,"values":{}}
-        if action in ("run","step","set","registers","transact","capture","spectrum","plot_run","state","peek","measure"):
+        if action in ("record_start","record_save","checkpoint_save","checkpoint_restore","run_manifest"):
+            from .repro import write,manifest
+            from .project import INDEX
+            name=body.get("name","")
+            if action!="record_start" and (not isinstance(name,str) or not INDEX.fullmatch(name)):
+                raise ValidationError("Run artifact requires a simple name")
+            root=p.root/"runs"
+            if not root.resolve().is_relative_to(p.root.resolve()):raise ValidationError("Run files must remain within project")
+            path=root/(name+".json")
+            if path.is_symlink():raise ValidationError("Run artifact symlinks not supported")
+            if action in ("record_start","checkpoint_restore"):
+                if action=="record_start" and self.sim is not None and not body.get("reset"):
+                    raise ValidationError("Recording starts at time zero; pass reset=true to replace the current run")
+                fresh=p.build(trust=self.trust or body.get("trust") is True,record=action=="record_start")
+                try:result=fresh.restore_checkpoint(path) if action=="checkpoint_restore" else {"recording":True,"time_ps":0}
+                except BaseException:fresh.close();raise
+                self.close();self.sim=fresh;self.revision=p.data["revision"];return result
+            if not self.sim or self.revision!=p.data["revision"]:raise ValidationError("No current simulation for artifact")
+            if action=="record_save":return self.sim.save_record(path)
+            if action=="checkpoint_save":return self.sim.save_checkpoint(path)
+            return write(path,"manifest",manifest(self.sim))
+
+        if action in ("run","step","set","registers","transact","capture","spectrum","plot_run","state","peek","measure","until","state_inspect","history"):
             rev=p.data["revision"]
             if not self.sim or self.revision!=rev:
                 self.close(); self.sim=p.build(trust=self.trust or body.get("trust") is True); self.revision=rev
             assert self.sim
+            if action=="until":
+                self.trace=[]
+                return self.sim.until(body["condition"],body["duration"],watch=body.get("watch",[]),history=body.get("history",100),max_events=min(body.get("max_events",100000),1000000))
+            if action=="state_inspect":return self.sim.inspect_state(body["signal"],body.get("offset",0),body.get("limit",32))
+            if action=="history":
+                return self.sim.transaction_history(body.get("limit",100),body.get("offset",0),body.get("issuer"),body.get("bus"))
             if action=="peek":return {"time_ps":self.sim.time_ps,"values":{n:self.sim.peek(n) for n in body["signals"]}}
             if action=="state":return self.sim.state() if not body.get("compact") else {"time_ps":self.sim.time_ps,"execution":self.sim.last_run}
             if action=="measure":
@@ -181,7 +209,7 @@ class Workspace:
                 return {"plot":result,"final":self.sim.state(),"execution":self.sim.last_run}
             if action=="capture":
                 from .instrument import capture
-                result=capture(self.sim,body.get("duration","1us"),body.get("probes",[]),body["trigger"],body.get("threshold",0.5),body.get("edge","rising"),body.get("pre",128),body.get("post",128),20000)
+                result=self.sim.capture(body.get("duration","1us"),body.get("probes",[]),body["trigger"],body.get("threshold",0.5),body.get("edge","rising"),body.get("pre",128),body.get("post",128),20000)
                 self.trace=result["trace"]
                 return {**result,"final":self.sim.state()}
             if action=="spectrum":

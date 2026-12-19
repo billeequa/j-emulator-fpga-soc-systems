@@ -15,6 +15,7 @@ import tempfile
 from .project import KERNEL_IDS, MAX_TIME, PLUGINS, ValidationError, _uint, _number
 from .mmio import BusRuntime, Request, OPS, validate_buses, address
 from .execution import BatchResult
+from .repro import Journal, identity, operation
 
 U=ct.c_uint64
 CB=ct.CFUNCTYPE(U,U,U,U,U,U)
@@ -64,13 +65,21 @@ def compile_lib(source, build, cache=False):
     except (OSError,subprocess.TimeoutExpired) as e: raise ValidationError(f"Compiler unavailable or timed out: {e}") from e
 
 class Simulation:
-    def __init__(self,project,policy=None,trust=False):
+    def __init__(self,project,policy=None,trust=False,*,record=False,replay=None):
         self.nodes,self.order,self.report=project.elaborate(policy)
         self.ids={n["id"]:i for i,n in enumerate(self.nodes)}
         self.aliases=self.report["aliases"]
         self.errors=[]; self.keep=[]; self.handle=None;self.last_run=None
         self.profile_enabled=False;self.profile_data={}
+        self.identity=identity(project,policy);self.state_hooks={}
+        if record and replay is not None:raise ValidationError("Choose recording or replay")
+        self.journal=Journal(replay) if record or replay is not None else None
+        self._recording_action=False
+        if replay is not None:
+            from .repro import require_identity
+            require_identity(self.identity,replay['identity'])
         self._native_safe=not any(n["kind"].startswith("python") or n["kind"] in ("processor_mmio","real_expression","tcp_component","tcp_processor") for n in self.nodes)
+        if self.journal is not None and any(n['kind'] in PLUGINS for n in self.nodes):self._native_safe=False
         self.bus=BusRuntime(validate_buses(project.data.get("buses",{}),self.nodes))
         self.peers=[];self.tasks={}; self._issued=[]; self._host_result=None
         self.temp=tempfile.TemporaryDirectory(prefix="jem-")
@@ -89,6 +98,10 @@ class Simulation:
                 ("jem_bad",[ct.c_void_p],ct.c_size_t),("jem_bad_time",[ct.c_void_p],U),
                 ("jem_incremental",[ct.c_void_p,ct.c_int],None),
                 ("jem_batch",[ct.c_void_p,U,U,ct.c_int,U,ct.POINTER(ct.c_size_t),ct.c_size_t,ct.POINTER(U),ct.c_size_t,ct.POINTER(BatchResult)],ct.c_int),
+                ("jem_checkpoint_words",[ct.c_void_p],ct.c_size_t),
+                ("jem_storage_depth",[ct.c_void_p,ct.c_size_t],ct.c_size_t),
+                ("jem_inspect_state",[ct.c_void_p,ct.c_size_t,ct.c_size_t,ct.c_size_t,ct.POINTER(U)],ct.c_size_t),
+                ("jem_checkpoint",[ct.c_void_p,ct.POINTER(U),ct.c_size_t,ct.c_int],ct.c_int),
                 ("jem_prepare",[ct.c_void_p,U],ct.c_int),("jem_mmio_write",[ct.c_void_p,ct.c_size_t,U],ct.c_int)]:
                 f=getattr(self.lib,name); f.argtypes=args; f.restype=out
             arr=(Node*len(self.nodes))()
@@ -152,18 +165,43 @@ class Simulation:
                 stat=self.profile_data.setdefault(n["id"],{"calls":0,"wall_ns":0,"kind":n["kind"]})
                 stat["calls"]+=1;stat["wall_ns"]+=time.perf_counter_ns()-start
         return call
+    def _model_state(self,n,model,python=False):
+        # Arbitrary model memory cannot be inferred from its ports.
+        if n["params"].get("checkpoint")=="stateless":
+            self.state_hooks[n["id"]]=(lambda:None,lambda state:None)
+        elif python:
+            save=getattr(model,"save_state",None);load=getattr(model,"load_state",None)
+            if callable(save) and callable(load):self.state_hooks[n["id"]]=(save,load)
+        else:
+            import base64
+            size=getattr(model,"jem_state_size",None);save=getattr(model,"jem_save_state",None);load=getattr(model,"jem_load_state",None)
+            if not (size and save and load):return
+            size.argtypes=[];size.restype=ct.c_size_t
+            for f in (save,load):f.argtypes=[ct.c_void_p,ct.c_size_t];f.restype=ct.c_int
+            def get():
+                n=size()
+                if n>1024*1024:raise ValidationError("Model state exceeds 1 MiB")
+                buf=ct.create_string_buffer(n)
+                if save(buf,n):raise ValidationError("C model state save failed")
+                return base64.b64encode(buf.raw).decode()
+            def put(data):
+                raw=base64.b64decode(data,validate=True)
+                if len(raw)!=size() or len(raw)>1024*1024 or load(raw,len(raw)):raise ValidationError("C model state restore failed")
+            self.state_hooks[n["id"]]=(get,put)
+    def _exchange(self,n,request,call):
+        return call() if self.journal is None else self.journal.exchange(n["id"],request,call)
     def _peer(self,n):
         from .tcp import Peer
         peer=Peer(n);self.peers.append(peer)
         return peer
     def _tcp_component(self,n):
         from .tcp import typed
-        peer=self._peer(n)
+        peer=None if self.journal is not None and self.journal.replay else self._peer(n)
         def invoke(values,t,out):
             try:
                 inputs={name:real(values[n["inputs"][name]]) if spec[0]=="real" else int(values[n["inputs"][name]])
                         for name,spec in n["port_specs"].items() if name!="clk"}
-                response=peer.step(t,{"inputs":inputs})
+                response=self._exchange(n,{"time_ps":t,"inputs":inputs},lambda:peer.step(t,{"inputs":inputs}))
                 outputs=response.get("outputs")
                 if not isinstance(outputs,dict) or set(outputs)!=set(n["output_specs"]):raise ValidationError("TCP output names must match declared ports")
                 result=[typed(outputs[name],spec,name) for name,spec in n["output_specs"].items()]
@@ -174,10 +212,10 @@ class Simulation:
     def _task(self,n,build):
         peer=None
         if n["kind"]=="tcp_processor":
-            peer=self._peer(n)
+            peer=None if self.journal is not None and self.journal.replay else self._peer(n)
             def dispatch(inp,out):
                 message={key:getattr(inp,key) for key,_ in TaskInput._fields_}
-                result=peer.step(inp.time_ps,{"task":message,"output":out.output})
+                result=self._exchange(n,{"task":message,"output":out.output},lambda:peer.step(inp.time_ps,{"task":message,"output":out.output}))
                 op=result.get("operation","idle")
                 codes={v:k for k,v in OPS.items()}
                 if op not in codes:raise ValidationError("Unknown TCP task operation")
@@ -185,12 +223,21 @@ class Simulation:
                 for name,w in (("address",32),("value",32),("delay_ps",64),("state",64),("output",n["width"])):
                     if name in result:setattr(out,name,_uint(result[name],w,name))
         else:
-            lib=compile_lib(n["source"],build)
-            self.keep.append(lib)
-            try: f=lib.jem_task
-            except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
-            f.argtypes=[ct.POINTER(TaskInput),ct.POINTER(TaskOutput)]; f.restype=None
-            def dispatch(inp,out):f(ct.byref(inp),ct.byref(out))
+            f=None
+            if self.journal is None or not self.journal.replay:
+                lib=compile_lib(n["source"],build)
+                self.keep.append(lib);self._model_state(n,lib)
+                try: f=lib.jem_task
+                except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
+                f.argtypes=[ct.POINTER(TaskInput),ct.POINTER(TaskOutput)]; f.restype=None
+            def dispatch(inp,out):
+                if self.journal is None:f(ct.byref(inp),ct.byref(out));return
+                request={"task":{k:getattr(inp,k) for k,_ in TaskInput._fields_},"output":out.output}
+                def perform():
+                    f(ct.byref(inp),ct.byref(out))
+                    return {k:getattr(out,k) for k,_ in TaskOutput._fields_}
+                response=self._exchange(n,request,perform)
+                for k,_ in TaskOutput._fields_:setattr(out,k,response[k])
         initial={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False,"irq_pending":False,"irq_level":False}
         task=dict(initial)
         self.tasks[n["id"]]=task
@@ -231,24 +278,33 @@ class Simulation:
         path=n["source"]
         is_real=n["type"]=="real"
         signature=REAL_CB if is_real else CB
-        if n["kind"].startswith("python"):
-            spec=importlib.util.spec_from_file_location(f"jem_plugin_{len(self.keep)}",path)
-            if not spec or not spec.loader: raise ValidationError(f"Cannot load {path.name}")
-            mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-            f=getattr(mod,"evaluate",None)
-            if not callable(f): raise ValidationError(f"{path.name}: missing evaluate(a,b,time_ps,old,param)")
-            def invoke(a,b,t,old,p):
-                try:
+        f=None
+        python=n["kind"].startswith("python")
+        replaying=self.journal is not None and self.journal.replay
+        if not replaying:
+            if python:
+                spec=importlib.util.spec_from_file_location(f"jem_plugin_{len(self.keep)}",path)
+                if not spec or not spec.loader:raise ValidationError(f"Cannot load {path.name}")
+                mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+                f=getattr(mod,"evaluate",None)
+                if not callable(f):raise ValidationError(f"{path.name}: missing evaluate(a,b,time_ps,old,param)")
+                self._model_state(n,mod,python=True)
+            else:
+                lib=compile_lib(path,build);self.keep.append(lib);self._model_state(n,lib)
+                entry="jem_evaluate_real" if is_real else "jem_evaluate"
+                try:f=signature((entry,lib))
+                except AttributeError as e:raise ValidationError(f"{path.name}: missing exported {entry}") from e
+                if self.journal is None:return f
+        def invoke(a,b,t,old,p):
+            try:
+                def perform():
                     value=f(a,b,t,old,p)
                     return _number(value,n["id"]) if is_real else _uint(value,64,n["id"])
-                except Exception as e:
-                    self.errors.append(f"{n['id']} at {t}ps: {e}")
-                    return 0
-            return signature(self._profile_callback(n,invoke))
-        lib=compile_lib(path,build); self.keep.append(lib)
-        entry="jem_evaluate_real" if is_real else "jem_evaluate"
-        try: return signature((entry,lib))
-        except AttributeError as e: raise ValidationError(f"{path.name}: missing exported {entry}") from e
+                return self._exchange(n,[a,b,t,old,p],perform)
+            except Exception as e:
+                self.errors.append(f"{n['id']} at {t}ps: {e}")
+                return 0
+        return signature(self._profile_callback(n,invoke))
     def _check(self):
         if self.errors: raise ValidationError(self.errors[0])
         bad=self.lib.jem_bad(self.handle)
@@ -279,6 +335,7 @@ class Simulation:
                         "flags":{flag:bool(self.peek(key+"."+flag)) for flag in (outputs(n["kind"]) or [v for v in stream_outputs.get(n["kind"],[]) if v in ("valid","overflow","inexact")])}}
         return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in (*self.ids,*self.aliases)},
                 "fixed_values":fixed,"tasks":{k:dict(v) for k,v in self.tasks.items()}}
+    @operation
     def set(self,id,value):
         i=self._id(id); n=self.nodes[i]
         v=bits(_number(value,id)) if n["type"]=="real" else _uint(value,n["width"],id)
@@ -298,8 +355,13 @@ class Simulation:
         return [{"bus":b,"address":addr,**desc,"value":self.peek(desc["node"])}
                 for b,cfg in self.bus.buses.items() if bus is None or bus==b
                 for addr,desc in sorted(cfg["registers"].items())]
+    def transaction_history(self,limit=100,offset=0,issuer=None,bus=None):
+        if type(limit)!=int or type(offset)!=int or not 1<=limit<=1024 or offset<0:raise ValidationError("History limit 1..1024, offset>=0")
+        records=[r for r in self.bus.log if (issuer is None or r["issuer"]==issuer) and (bus is None or r["bus"]==bus)]
+        return {"records":records[offset:offset+limit],"total":len(records),"offset":offset,"dropped":self.bus.dropped,"time_ps":self.time_ps}
     def transactions(self):
         return {"records":list(self.bus.log),"dropped":self.bus.dropped}
+    @operation
     def transact(self,bus,op,addr,value=0,max_events=100_000):
         """Issue a timed debugger transaction on the same ordered bus."""
         if bus not in self.bus.buses or op not in ("read","write"):raise ValidationError("Unknown bus or operation")
@@ -327,6 +389,7 @@ class Simulation:
         if r<0: raise ValidationError("Cannot reverse time")
         self._check()
         return r
+    @operation
     def run(self,duration,probes=None,max_events=100_000,*,sample_period=None,trace=True,engine="auto",max_samples=100001,profile=False):
         from .execution import run
         self.profile_enabled=bool(profile);self.profile_data={}
@@ -336,9 +399,30 @@ class Simulation:
             if profile and self.last_run is not None:
                 entries=[{"node":n,**stats} for n,stats in self.profile_data.items()]
                 self.last_run["callback_profile"]={"nodes":sorted(entries,key=lambda v:-v["wall_ns"]),"scope":"host Python/TCP callbacks and modeled processor dispatch; C kernel not individually timed"}
+    @operation
     def step(self,clock,edges=1,max_events=100_000,*,engine="auto"):
         from .execution import step
         return step(self,clock,edges,max_events,engine)
+    @operation
+    def capture(self,*args,**kwargs):
+        from .instrument import capture
+        return capture(self,*args,**kwargs)
+    @operation
+    def until(self,condition,duration,*,watch=(),history=100,max_events=100000):
+        from .debug import until
+        return until(self,condition,duration,watch,history,max_events)
+    def inspect_state(self,signal,offset=0,limit=32):
+        from .debug import inspect_state
+        return inspect_state(self,signal,offset,limit)
+    def save_checkpoint(self,path):
+        from .repro import save_checkpoint
+        return save_checkpoint(self,path)
+    def restore_checkpoint(self,path):
+        from .repro import restore,read
+        return restore(self,read(path,"checkpoint"))
+    def save_record(self,path):
+        from .repro import save_record
+        return save_record(self,path)
     def close(self):
         for peer in self.peers:peer.close()
         self.peers.clear()
