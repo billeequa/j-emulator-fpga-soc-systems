@@ -77,7 +77,7 @@ def main(argv=None):
     p=sub.add_parser("experiment");p.add_argument("path");p.add_argument("definition");p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve-tcp");p.add_argument("path");p.add_argument("--port",type=int,default=8767);p.add_argument("--trust",action="store_true")
     p=sub.add_parser("plot");p.add_argument("path");p.add_argument("definition");p.add_argument("--duration");p.add_argument("--sample-period");p.add_argument("--trace-file");p.add_argument("--save-trace");p.add_argument("--offset",type=int,default=0);p.add_argument("--count",type=int);p.add_argument("--start");p.add_argument("--end");p.add_argument("--allow-partial",action="store_true");p.add_argument("--max-events",type=int,default=100000);p.add_argument("--trust",action="store_true")
-    p=sub.add_parser("serve"); p.add_argument("path",nargs="?",help="Project folder or project.json (defaults to ./workspace/demo)"); p.add_argument("--port",type=int,default=8765); p.add_argument("--open",action="store_true",help="Open the browser automatically")
+    p=sub.add_parser("serve"); p.add_argument("path",nargs="?",help="Project folder or project.json (defaults to ./workspace/demo)"); p.add_argument("--port",type=int,default=8765); p.add_argument("--root",help="Workspace root directory for project switching"); p.add_argument("--open",action="store_true",help="Open the browser automatically")
     p=sub.add_parser("catalog");p.add_argument("--kind");p.add_argument("--workspace",choices=["fpga","processor","environment","system"])
     p=sub.add_parser("describe");p.add_argument("kind",choices=CATALOG);p.add_argument("--param",action="append",default=[]);p.add_argument("--project")
     p=sub.add_parser("apply");p.add_argument("path");p.add_argument("definition");p.add_argument("--create",metavar="PROFILE");p.add_argument("--dry-run",action="store_true");p.add_argument("--draft",action="store_true");p.add_argument("--atomic",action="store_true",help="Default: stage, validate and publish once");p.add_argument("--validate",action="store_true",help="Default unless --draft");p.add_argument("--policy",choices=["strict","advisory","unconstrained"]);p.add_argument("--full",action="store_true")
@@ -166,10 +166,11 @@ def main(argv=None):
             from .webserver import serve
             target=a.path
             if target is None:
-                target=Path.cwd()/"workspace"/"demo"
+                base=Path(a.root).resolve() if a.root else Path.cwd()
+                target=base/"workspace"/"demo"
                 if not manifest_path(target).exists():
                     demo(target,"small").save()
-            serve(target,a.port,open_browser=a.open); return 0
+            serve(target,a.port,open_browser=a.open,root=a.root); return 0
         else:
             if a.command in ("plot","measure") and (a.start is not None or a.end is not None):
                 from .tracefile import is_trace

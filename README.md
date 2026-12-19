@@ -2,7 +2,7 @@
 
 JEFSS ("Jeeves") is a lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.8.6 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.8.7 — development prototype.** New here? Start with the **[Getting Started Guide](GETTING_STARTED.md)**! See also [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -17,7 +17,7 @@ Requirements: Python 3.11+, a C11 compiler (`CC`, or `cc`/`gcc`/`clang` on `PATH
   python -m jem serve --open
   ```
 
-Running `serve` without a project path automatically creates and opens a safe local scratch project in `workspace/demo` (git-ignored) and launches `http://127.0.0.1:8765` in your browser. Pass any project folder (e.g., `python -m jem serve examples/control_loop --open`) to open that project instead; stop the server with `Ctrl+C`.
+Running `serve` without a project path automatically creates and opens a safe local scratch project in `workspace/demo` (git-ignored) and launches `http://127.0.0.1:8765` in your browser. Use the left **Explorer** sidebar to switch between projects in `workspace/` and `examples/`, create new projects, or open/create/edit source files in the side-by-side drawer editor. Projects under `examples/` open read-only with a one-click **Clone to workspace to edit** button so tracked examples stay clean. Keyboard shortcuts: `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo/redo, `Delete` remove selected block, `Esc` cancel wire / close drawer. Stop the server with `Ctrl+C`.
 
 ### CLI quick start
 

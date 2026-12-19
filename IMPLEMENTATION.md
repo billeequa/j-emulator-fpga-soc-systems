@@ -1,4 +1,4 @@
-# Implementation status — v0.8.6
+# Implementation status — v0.8.7
 
 Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
@@ -32,6 +32,15 @@ Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contrac
 - Shared integer-picosecond event time; coincident rising edges sample old register outputs and commit together.
 - Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not placement, routing or timing results.
 - Deferred: multirate/compiled subsystem reductions, full ARM instruction emulation, general HDL and adaptive continuous solvers.
+
+## v0.8.7 browser workspace, file drawer, and editor parity
+
+- Added left-hand **Explorer** sidebar in the web editor (`jem/web/index.html`, `style.css`, `app.js`) with workspace/example project switching, new project creation (`demo` or `blank`), project cloning into `workspace/`, and a project file tree (`project.json`, `src/`, `components/`, `targets/`, `experiments/`, `layouts/`).
+- Enforced server- and UI-level **read-only protection** for `examples/*` projects (`READ_ONLY_PROJECT`) with a one-click **Clone to workspace to edit** banner while allowing full inspection, stepping, running, plotting, and debugging.
+- Added a side-by-side **Drawer Editor** for viewing, creating, and editing project source/config files with stale-hash/revision conflict protection and live session invalidation feedback.
+- Added client-side **Undo / Redo** history stack (up to 50 steps) and keyboard shortcuts (`Ctrl+S`, `Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`, `Delete`, `Esc`, `Tab` indent in drawer).
+- Added one-click launchers (`start_web.bat`, `start_web.sh`), `--open` and `--root` flags on `jem serve`, and auto-created `workspace/demo` default startup.
+- Interactive live-browser visual check still requires a Chrome/DevTools-enabled browser on the host (HTTP/API service tests and CI `node --check jem/web/app.js` pass).
 
 ## v0.8.6 hardening and acceptance infrastructure
 
