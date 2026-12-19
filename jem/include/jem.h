@@ -1,11 +1,11 @@
 #ifndef JEM_MODEL_API_H
 #define JEM_MODEL_API_H
 #include <stdint.h>
-/* J-Emulator native task ABI v1. Host C, explicit virtual timing.
+/* J-Emulator native task ABI v2. Host C, explicit virtual timing.
  * No real pointer dereferences into a modeled address space.
  */
-#define JEM_TASK_ABI 1u
-enum { JEM_IDLE=0, JEM_READ=1, JEM_WRITE=2, JEM_WAIT=3, JEM_HALT=4 };
+#define JEM_TASK_ABI 2u
+enum { JEM_IDLE=0, JEM_READ=1, JEM_WRITE=2, JEM_WAIT=3, JEM_HALT=4, JEM_IRQ_ACK=5 };
 enum { JEM_OK=0, JEM_UNMAPPED=1, JEM_ALIGNMENT=2, JEM_ACCESS=3 };
 typedef struct {
     uint32_t abi;
@@ -16,6 +16,7 @@ typedef struct {
     uint64_t state;        /* private 64-bit application state */
     uint64_t a, b;         /* ordinary optional task inputs (zero if unconnected) */
     uint64_t param;
+    uint32_t irq_pending, irq_level;
 } JemTaskInput;
 typedef struct {
     uint32_t operation;

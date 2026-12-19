@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "storage",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "small",
+      "resources": {
+        "logic": 25000,
+        "registers": 25000,
+        "dsp": 64,
+        "ram_bits": 524288
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "10ns"
+      },
+      "x": 80,
+      "y": 70
+    },
+    {
+      "id": "data",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "width": 8,
+        "value": 42
+      },
+      "x": 290,
+      "y": 70
+    },
+    {
+      "id": "push",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "width": 1,
+        "value": 1
+      },
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "pop",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "width": 1,
+        "value": 0
+      },
+      "x": 710,
+      "y": 70
+    },
+    {
+      "id": "buffer",
+      "kind": "subsystem",
+      "device": "fpga0",
+      "params": {
+        "source": "components/buffer.json"
+      },
+      "x": 80,
+      "y": 230
+    },
+    {
+      "id": "addr",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "width": 2,
+        "value": 0
+      },
+      "x": 290,
+      "y": 230
+    },
+    {
+      "id": "memory",
+      "kind": "ram",
+      "device": "fpga0",
+      "params": {
+        "width": 8,
+        "depth": 4
+      },
+      "x": 500,
+      "y": 230
+    }
+  ],
+  "connections": [
+    {
+      "from": "data.out",
+      "to": "buffer.data"
+    },
+    {
+      "from": "clk.out",
+      "to": "buffer.clk"
+    },
+    {
+      "from": "push.out",
+      "to": "buffer.push"
+    },
+    {
+      "from": "pop.out",
+      "to": "buffer.pop"
+    },
+    {
+      "from": "data.out",
+      "to": "memory.a"
+    },
+    {
+      "from": "addr.out",
+      "to": "memory.b"
+    },
+    {
+      "from": "addr.out",
+      "to": "memory.c"
+    },
+    {
+      "from": "push.out",
+      "to": "memory.d"
+    },
+    {
+      "from": "clk.out",
+      "to": "memory.clk"
+    }
+  ],
+  "buses": {}
+}

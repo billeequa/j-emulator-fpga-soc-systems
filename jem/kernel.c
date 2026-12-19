@@ -6,15 +6,18 @@
 #include <math.h>
 #include <limits.h>
 enum { CONST, CLOCK, COUNTER, REG, ADD, XOR, AND, OR, NOT, MUL, CALLBACK,
-       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER };
+       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK, MMIO_REGISTER, MMIO_TASK, REG_ENABLE, RESERVED23, SHIFT_LEFT, SHIFT_RIGHT, RESET_REGISTER, RESET_COUNTER, RAM, FIFO, FIFO_STATUS, SUB, PASS_B };
 typedef uint64_t (*Callback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+typedef uint64_t (*TaskCallback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 typedef double (*RealCallback)(double,double,uint64_t,double,double);
 typedef struct {
-    int kind, a, b, clk;
+    int kind, a, b, clk, c, d;
     uint64_t mask, init, param, period, first;
     Callback fn;
     RealCallback real_fn;
+    TaskCallback task_fn;
 } Node;
+#include "storage.c"
 typedef struct {
     size_t n;
     Node *nodes;
@@ -23,6 +26,7 @@ typedef struct {
     uint64_t time;
     size_t *order;
     size_t count;
+    Storage *storage;
 } Sim;
 static double real(uint64_t u) { double d; memcpy(&d,&u,8); return d; }
 static uint64_t bits(double d) { uint64_t u; memcpy(&u,&d,8); return u; }
@@ -32,12 +36,21 @@ static uint64_t compute(Sim *s,size_t i) {
     uint64_t a=value(s,n->a), b=value(s,n->b), p=n->param, old=s->v[i];
     switch(n->kind) {
         case ADD: return a+b;
+        case SUB: return a-b;
+        case PASS_B: return b;
         case XOR: return a^b;
         case AND: return a&b;
         case OR: return a|b;
         case NOT: return ~a;
         case MUL: return a*b;
-        case CALLBACK: case CLOCKED_CALLBACK: case MMIO_TASK: return n->fn(a,b,s->time,old,p);
+        case CALLBACK: case CLOCKED_CALLBACK: return n->fn(a,b,s->time,old,p);
+        case MMIO_TASK: return n->task_fn(a,b,value(s,n->c),s->time,old,p);
+        case RAM: return ram_edge(&s->storage[i],a,b,value(s,n->c),value(s,n->d),n->mask);
+        case FIFO: return fifo_edge(&s->storage[i],a,b,value(s,n->c),old,n->mask);
+        case FIFO_STATUS: {
+            Storage *m=&s->storage[n->a];
+            return p==0?m->count:p==1?m->count==0:m->count==m->depth;
+        }
         case REAL_CALLBACK: case REAL_CLOCKED_CALLBACK: return bits(n->real_fn(real(a),real(b),s->time,real(old),real(p)));
         case COUNTER: return old+p;
         case REG: return a;
@@ -67,6 +80,7 @@ static void settle(Sim *s) {
 }
 void jem_free(Sim *s) {
     if (!s) return;
+    if(s->storage){for(size_t i=0;i<s->n;i++)free(s->storage[i].words);free(s->storage);}
     free(s->nodes); free(s->v); free(s->staged); free(s->next);
     free(s->rise); free(s->order); free(s);
 }
@@ -77,11 +91,16 @@ Sim *jem_create(const Node *nodes,size_t n,const size_t *order,size_t count) {
     size_t cap=n?n:1;
     s->nodes=malloc(cap*sizeof(Node)); s->v=calloc(cap,sizeof(uint64_t));
     s->staged=calloc(cap,sizeof(uint64_t)); s->next=malloc(cap*sizeof(uint64_t));
-    s->rise=calloc(cap,1); s->order=malloc((count?count:1)*sizeof(size_t));
-    if (!s->nodes||!s->v||!s->staged||!s->next||!s->rise||!s->order) { jem_free(s); return NULL; }
+    s->rise=calloc(cap,1); s->storage=calloc(cap,sizeof(Storage)); s->order=malloc((count?count:1)*sizeof(size_t));
+    if (!s->nodes||!s->v||!s->staged||!s->next||!s->rise||!s->order||!s->storage) { jem_free(s); return NULL; }
     memcpy(s->nodes,nodes,n*sizeof(Node)); memcpy(s->order,order,count*sizeof(size_t));
     for(size_t i=0;i<n;i++) {
         s->v[i]=nodes[i].init&nodes[i].mask;
+        if(nodes[i].kind==RAM || nodes[i].kind==FIFO) {
+            s->storage[i].depth=(size_t)nodes[i].param;
+            s->storage[i].words=calloc(s->storage[i].depth,sizeof(uint64_t));
+            if(!s->storage[i].words){jem_free(s);return NULL;}
+        }
         s->next[i]=nodes[i].kind==CLOCK?nodes[i].first:UINT64_MAX;
     }
     settle(s); return s;
@@ -131,4 +150,9 @@ int jem_prepare(Sim *s,uint64_t t) {
 int jem_mmio_write(Sim *s,size_t i,uint64_t v) {
     if(i>=s->n || s->nodes[i].kind!=MMIO_REGISTER) return -1;
     s->v[i]=v&s->nodes[i].mask; settle(s); return 0;
+}
+
+uint64_t jem_memory_word(Sim *s,size_t i,size_t address) {
+    if(i>=s->n || address>=s->storage[i].depth)return 0;
+    return s->storage[i].words[address];
 }

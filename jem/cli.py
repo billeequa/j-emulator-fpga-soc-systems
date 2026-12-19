@@ -3,8 +3,9 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path
+from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, ticks, catalog_info
 from .sim import export_csv
+from .instrument import capture, sample, spectrum
 
 def demo(path,profile="unconstrained"):
     p=Project.new(path,profile)
@@ -22,7 +23,7 @@ def readval(s):
     except json.JSONDecodeError: return s
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.2")
+    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.3")
     sub=parser.add_subparsers(dest="command",required=True)
     p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",choices=PROFILES,default="unconstrained"); p.add_argument("--demo",action="store_true")
     p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
@@ -41,12 +42,14 @@ def main(argv=None):
     p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile",choices=PROFILES)
     p=sub.add_parser("check",aliases=["resources"]); p.add_argument("path"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--transactions",action="store_true"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
+    p=sub.add_parser("capture"); p.add_argument("path"); p.add_argument("trigger"); p.add_argument("--duration",default="1us"); p.add_argument("--probe",action="append",default=[]); p.add_argument("--threshold",type=float,default=0.5); p.add_argument("--edge",choices=["rising","falling","either"],default="rising"); p.add_argument("--pre",type=int,default=128); p.add_argument("--post",type=int,default=128); p.add_argument("--trust",action="store_true"); p.add_argument("--csv")
+    p=sub.add_parser("spectrum"); p.add_argument("path"); p.add_argument("signal"); p.add_argument("--period",default="10ns"); p.add_argument("--count",type=int,default=1024); p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
     sub.add_parser("catalog")
     a=parser.parse_args(argv)
     try:
         if a.command=="catalog":
-            result={"blocks":{k:{"ports":v[1],"workspace":v[2]} for k,v in CATALOG.items()},"profiles":PROFILES}
+            result={"blocks":catalog_info(),"profiles":PROFILES}
         elif a.command=="new":
             if manifest_path(a.path).exists(): raise ValidationError("Project already exists")
             p=demo(a.path,a.profile) if a.demo else Project.new(a.path,a.profile)
@@ -85,6 +88,13 @@ def main(argv=None):
             elif a.command=="device": p.add_device(a.id,a.profile).save(); result=p.data
             elif a.command=="retarget": p.retarget(a.id,a.profile).save(); result=p.data
             elif a.command in ("check","resources"): result=p.check(a.policy)
+            elif a.command=="capture":
+                with p.build(trust=a.trust) as s:
+                    result=capture(s,a.duration,a.probe,a.trigger,a.threshold,a.edge,a.pre,a.post)
+                    if a.csv and result["trace"]:export_csv(a.csv,result["trace"])
+            elif a.command=="spectrum":
+                with p.build(trust=a.trust) as s:
+                    result={"signal":a.signal,"period_ps":ticks(a.period),"bins":spectrum(sample(s,a.signal,a.period,a.count),a.period)}
             elif a.command=="run":
                 with p.build(a.policy,trust=a.trust) as s:
                     if a.clock:

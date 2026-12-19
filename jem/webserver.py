@@ -6,7 +6,7 @@ import secrets
 import hashlib
 import os
 import tempfile
-from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, safe_source
+from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, safe_source, catalog_info, subsystem_catalog
 from .sim import Simulation
 
 ASSETS=Path(__file__).with_name("web")
@@ -32,7 +32,7 @@ class Workspace:
             node=next((n for n in p.data["nodes"] if n["id"]==body.get("node")),None)
             if node is None:raise ValidationError("Unknown node")
             path=safe_source(p.root,node["params"].get("source"))
-            if path.suffix.lower() not in (".c",".v",".py",".h"):raise ValidationError("Unsupported source extension")
+            if path.suffix.lower() not in (".c",".v",".py",".h",".json"):raise ValidationError("Unsupported source extension")
             original=path.read_bytes()
             if len(original)>1_000_000:raise ValidationError("Source exceeds editor size limit")
             digest=hashlib.sha256(original).hexdigest()
@@ -51,11 +51,19 @@ class Workspace:
         if action=="check": return p.check()
         if action=="reset":
             self.close(); return {"time_ps":0,"values":{}}
-        if action in ("run","step","set","registers","transact"):
+        if action in ("run","step","set","registers","transact","capture","spectrum"):
             rev=p.data["revision"]
             if not self.sim or self.revision!=rev:
                 self.close(); self.sim=p.build(trust=body.get("trust") is True); self.revision=rev
             assert self.sim
+            if action=="capture":
+                from .instrument import capture
+                result=capture(self.sim,body.get("duration","1us"),body.get("probes",[]),body["trigger"],body.get("threshold",0.5),body.get("edge","rising"),body.get("pre",128),body.get("post",128),20000)
+                return {**result,"final":self.sim.state()}
+            if action=="spectrum":
+                from .instrument import sample,spectrum
+                period=body.get("period","10ns")
+                return {"bins":spectrum(sample(self.sim,body["signal"],period,body.get("count",1024),20000),period),"final":self.sim.state()}
             if action=="registers":return {"registers":self.sim.registers(),"transactions":self.sim.transactions(),"final":self.sim.state()}
             if action=="transact":
                 result=self.sim.transact(body["bus"],body["op"],body["address"],body.get("value",0))
@@ -89,7 +97,7 @@ def serve(path,port=8765):
                 if self.path in ("/app.js","/style.css"):
                     return self.reply((ASSETS/self.path[1:]).read_bytes(),mime="application/javascript" if self.path.endswith(".js") else "text/css")
                 if self.path=="/api/project":
-                    return self.reply({"ok":True,"result":{"project":Project.load(workspace.path).data,"catalog":{k:{"ports":v[1],"workspace":v[2]} for k,v in CATALOG.items()},"profiles":PROFILES}})
+                    return self.reply({"ok":True,"result":{"project":Project.load(workspace.path).data,"catalog":catalog_info(),"profiles":PROFILES,"components":subsystem_catalog(workspace.path.parent)}})
                 self.reply({"ok":False,"error":"Not found"},404)
             except Exception as e: self.reply({"ok":False,"error":str(e)},400)
         def do_POST(self):

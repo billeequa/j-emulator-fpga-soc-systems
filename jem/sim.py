@@ -10,21 +10,22 @@ import struct
 import subprocess
 import sys
 import tempfile
-from .project import CATALOG, MAX_TIME, PLUGINS, ValidationError, ticks, _uint, _number
+from .project import KERNEL_IDS, MAX_TIME, PLUGINS, ValidationError, ticks, _uint, _number
 from .mmio import BusRuntime, Request, OPS, validate_buses, address
 
 U=ct.c_uint64
 CB=ct.CFUNCTYPE(U,U,U,U,U,U)
+TASK_CB=ct.CFUNCTYPE(U,U,U,U,U,U,U)
 REAL_CB=ct.CFUNCTYPE(ct.c_double,ct.c_double,ct.c_double,U,ct.c_double,ct.c_double)
 class Node(ct.Structure):
-    _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),
-              ("mask",U),("init",U),("param",U),("period",U),("first",U),("fn",CB),("real_fn",REAL_CB)]
+    _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),("c",ct.c_int),("d",ct.c_int),
+              ("mask",U),("init",U),("param",U),("period",U),("first",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB)]
 def bits(v): return struct.unpack("=Q",struct.pack("=d",v))[0]
 def real(v): return struct.unpack("=d",struct.pack("=Q",v))[0]
 
 class TaskInput(ct.Structure):
     _fields_=[("abi",ct.c_uint32),("status",ct.c_uint32),("data",ct.c_uint32),("first",ct.c_uint32),
-              ("time_ps",U),("state",U),("a",U),("b",U),("param",U)]
+              ("time_ps",U),("state",U),("a",U),("b",U),("param",U),("irq_pending",ct.c_uint32),("irq_level",ct.c_uint32)]
 class TaskOutput(ct.Structure):
     _fields_=[("operation",ct.c_uint32),("address",ct.c_uint32),("value",ct.c_uint32),
               ("reserved",ct.c_uint32),("delay_ps",U),("state",U),("output",U)]
@@ -47,6 +48,7 @@ class Simulation:
     def __init__(self,project,policy=None,trust=False):
         self.nodes,self.order,self.report=project.elaborate(policy)
         self.ids={n["id"]:i for i,n in enumerate(self.nodes)}
+        self.aliases=self.report["aliases"]
         self.errors=[]; self.keep=[]; self.handle=None
         self.bus=BusRuntime(validate_buses(project.data.get("buses",{}),self.nodes))
         self.tasks={}; self._issued=[]; self._host_result=None
@@ -62,6 +64,7 @@ class Simulation:
                 ("jem_free",[ct.c_void_p],None),("jem_time",[ct.c_void_p],U),
                 ("jem_value",[ct.c_void_p,ct.c_size_t],U),("jem_next",[ct.c_void_p],U),
                 ("jem_step",[ct.c_void_p,U],ct.c_int),("jem_set",[ct.c_void_p,ct.c_size_t,U],ct.c_int),
+                ("jem_memory_word",[ct.c_void_p,ct.c_size_t,ct.c_size_t],U),
                 ("jem_prepare",[ct.c_void_p,U],ct.c_int),("jem_mmio_write",[ct.c_void_p,ct.c_size_t,U],ct.c_int)]:
                 f=getattr(self.lib,name); f.argtypes=args; f.restype=out
             arr=(Node*len(self.nodes))()
@@ -70,14 +73,15 @@ class Simulation:
                 initial=bits(n["initial"]) if n["type"]=="real" else n["initial"]
                 param=n.get("param",0)
                 if k in ("gain","adc","dac") or (k in PLUGINS and n["type"]=="real"): param=bits(param)
-                fn=CB(); real_fn=REAL_CB()
+                fn=CB(); real_fn=REAL_CB(); task_fn=TASK_CB()
                 if k in PLUGINS:
                     cb=self._task(n,build) if k=="processor_mmio" else self._callback(n,build)
                     self.keep.append(cb)
-                    if n["type"]=="real": real_fn=cb
+                    if k=="processor_mmio":task_fn=cb
+                    elif n["type"]=="real": real_fn=cb
                     else: fn=cb
-                arr[i]=Node(CATALOG[lowered][0],p.get("a",-1),p.get("b",-1),p.get("clk",-1),
-                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),fn,real_fn)
+                arr[i]=Node(KERNEL_IDS[lowered],p.get("a",-1),p.get("b",-1),p.get("clk",-1),p.get("irq",p.get("c",-1)),p.get("d",-1),
+                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),fn,real_fn,task_fn)
             order=(ct.c_size_t*len(self.order))(*self.order)
             self.handle=self.lib.jem_create(arr,len(arr),order,len(order))
             if not self.handle: raise MemoryError("Native kernel allocation failed")
@@ -91,12 +95,14 @@ class Simulation:
         try: f=lib.jem_task
         except AttributeError as e: raise ValidationError(f"{n['id']}: missing jem_task from jem.h") from e
         f.argtypes=[ct.POINTER(TaskInput),ct.POINTER(TaskOutput)]; f.restype=None
-        task={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False}
+        task={"state":0,"first":True,"status":0,"data":0,"pending":False,"wake":0,"halted":False,"irq_pending":False,"irq_level":False}
         self.tasks[n["id"]]=task
-        def invoke(a,b,t,old,param):
-            if task["halted"] or task["pending"] or t<task["wake"]: return old
+        def invoke(a,b,irq,t,old,param):
+            if irq and not task["irq_level"]:task["irq_pending"]=True
+            task["irq_level"]=bool(irq)
+            if task["halted"] or task["pending"] or (t<task["wake"] and not task["irq_pending"]): return old
             try:
-                inp=TaskInput(1,task["status"],task["data"],int(task["first"]),t,task["state"],a,b,param)
+                inp=TaskInput(2,task["status"],task["data"],int(task["first"]),t,task["state"],a,b,param,int(task["irq_pending"]),int(task["irq_level"]))
                 out=TaskOutput(0,0,0,0,0,task["state"],old)
                 f(ct.byref(inp),ct.byref(out))
                 if out.reserved or out.operation not in OPS:
@@ -111,11 +117,12 @@ class Simulation:
                     if t+out.delay_ps>MAX_TIME: raise ValidationError("Task wait overflow")
                     task["wake"]=t+out.delay_ps
                 elif op=="halt":task["halted"]=True
+                elif op=="irq_ack":task["irq_pending"]=False;task["wake"]=t
                 return out.output
             except Exception as e:
                 self.errors.append(f"{n['id']} at {t}ps: {e}")
                 return old
-        return CB(invoke)
+        return TASK_CB(invoke)
     def _callback(self,n,build):
         path=n["source"]
         is_real=n["type"]=="real"
@@ -144,7 +151,7 @@ class Simulation:
             if n["type"]=="real" and not math.isfinite(real(self.lib.jem_value(self.handle,i))):
                 raise ValidationError(f"{n['id']}: nonfinite numeric result at {self.time_ps}ps")
     def _id(self,id):
-        id=id.removesuffix(".out")
+        id=self.aliases.get(id,id).removesuffix(".out")
         if id not in self.ids: raise ValidationError(f"Unknown signal {id}")
         return self.ids[id]
     @property
@@ -153,17 +160,21 @@ class Simulation:
         i=self._id(id); v=self.lib.jem_value(self.handle,i)
         return real(v) if self.nodes[i]["type"]=="real" else v
     def state(self):
-        return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in self.ids},
+        return {"time_ps":self.time_ps,"values":{k:self.peek(k) for k in (*self.ids,*self.aliases)},
                 "tasks":{k:dict(v) for k,v in self.tasks.items()}}
     def set(self,id,value):
         i=self._id(id); n=self.nodes[i]
         v=bits(_number(value,id)) if n["type"]=="real" else _uint(value,n["width"],id)
-        if self.lib.jem_set(self.handle,i,v): raise ValidationError("Only constants are mutable in v0.1")
+        if self.lib.jem_set(self.handle,i,v): raise ValidationError("Only constants are mutable through set")
         self._check()
     def _write_register(self,id,value):
         i=self._id(id)
         if self.lib.jem_mmio_write(self.handle,i,value):
             raise ValidationError(f"{id}: cannot write register")
+    def memory_word(self,id,address):
+        i=self._id(id);n=self.nodes[i]
+        if n["kind"]!="ram" or type(address)!=int or not 0<=address<n["param"]:raise ValidationError("Select RAM and a valid address")
+        return self.lib.jem_memory_word(self.handle,i,address)
     def registers(self,bus=None):
         """Side-effect-free register inspector, including write-only state."""
         if bus is not None and bus not in self.bus.buses:raise ValidationError(f"Unknown bus {bus}")
@@ -202,7 +213,7 @@ class Simulation:
     def run(self,duration,probes=None,max_events=100_000):
         end=self.time_ps+ticks(duration)
         if end>MAX_TIME: raise ValidationError("Time overflow")
-        probes=list(self.ids) if probes is None else probes
+        probes=[*self.ids,*self.aliases] if probes is None else probes
         for p in probes: self._id(p)
         def row(): return {"time_ps":self.time_ps,**{p:self.peek(p) for p in probes}}
         trace=[row()]

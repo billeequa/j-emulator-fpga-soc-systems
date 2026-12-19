@@ -7,7 +7,7 @@ from collections import deque
 from dataclasses import dataclass
 from .project import ValidationError, ticks, INDEX, _uint, MAX_TIME
 
-OPS = {0:"idle",1:"read",2:"write",3:"wait",4:"halt"}
+OPS = {0:"idle",1:"read",2:"write",3:"wait",4:"halt",5:"irq_ack"}
 OK, UNMAPPED, ALIGNMENT, ACCESS = 0,1,2,3
 
 def address(value):

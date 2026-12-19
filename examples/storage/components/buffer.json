@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "nodes": [
+    {
+      "id": "q",
+      "kind": "fifo",
+      "device": "$device",
+      "params": {
+        "width": 8,
+        "depth": 4
+      }
+    }
+  ],
+  "connections": [],
+  "ports": {
+    "inputs": {
+      "data": "q.a",
+      "push": "q.b",
+      "pop": "q.c",
+      "clk": "q.clk"
+    },
+    "outputs": {
+      "out": "q.out",
+      "level": "q.level",
+      "full": "q.full",
+      "empty": "q.empty"
+    }
+  }
+}

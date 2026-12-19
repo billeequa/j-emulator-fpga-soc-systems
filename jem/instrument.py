@@ -1,0 +1,73 @@
+"""Bounded event capture and uniformly sampled spectra, without dependencies."""
+from collections import deque
+import cmath
+import math
+from .project import ValidationError, ticks, MAX_TIME
+
+def capture(sim,duration,probes,trigger,threshold=0.5,edge="rising",pre=128,post=128,max_events=100000):
+    """Capture up to pre previous event samples, the crossing and post samples."""
+    if edge not in ("rising","falling","either") or type(pre)!=int or type(post)!=int or not 0<=pre<=100000 or not 0<=post<=100000:
+        raise ValidationError("Invalid capture settings")
+    if not isinstance(threshold,(int,float)) or not math.isfinite(threshold):raise ValidationError("Invalid threshold")
+    end=sim.time_ps+ticks(duration)
+    if end>MAX_TIME:raise ValidationError("Time overflow")
+    probes=list(dict.fromkeys([*probes,trigger]))
+    for p in probes:sim._id(p)
+    def row():return {"time_ps":sim.time_ps,**{p:sim.peek(p) for p in probes}}
+    before=deque(maxlen=pre); before.append(row())
+    previous=sim.peek(trigger)>=threshold
+    result=[]; trigger_time=None
+    events=0
+    while sim.time_ps<end:
+        if events>=max_events:raise ValidationError("Capture event limit reached")
+        sim._advance(end);events+=1
+        current=sim.peek(trigger)>=threshold
+        crossing=current!=previous and (edge=="either" or current==(edge=="rising"))
+        previous=current
+        if trigger_time is not None:
+            result.append(row())
+            if len(result)>=target:break
+        elif crossing:
+            trigger_time=sim.time_ps
+            result=[*before,row()];target=len(result)+post
+            if post==0:break
+        else:before.append(row())
+    return {"trigger_time_ps":trigger_time,"trace":result if trigger_time is not None else list(before)}
+
+def sample(sim,signal,period,count,max_events=100000):
+    """Observe exactly count evenly spaced points, with intervening events."""
+    dt=ticks(period)
+    if dt<1 or type(count)!=int or not 1<=count<=65536:raise ValidationError("Invalid sample interval or count")
+    sim._id(signal)
+    start=sim.time_ps
+    if start+(count-1)*dt>MAX_TIME:raise ValidationError("Time overflow")
+    result=[];events=0
+    for i in range(count):
+        target=start+i*dt
+        while sim.time_ps<target:
+            if events>=max_events:raise ValidationError("Sample event limit reached")
+            sim._advance(target);events+=1
+        result.append(sim.peek(signal))
+    return result
+
+def spectrum(values,period):
+    """One-sided rectangular-window FFT amplitude spectrum (not PSD)."""
+    n=len(values);dt=ticks(period)*1e-12
+    if not dt or n<2 or n>65536 or n&(n-1):raise ValidationError("FFT requires a power-of-two count 2..65536")
+    a=[complex(v) for v in values]
+    j=0
+    for i in range(1,n):
+        bit=n>>1
+        while j&bit:j^=bit;bit>>=1
+        j^=bit
+        if i<j:a[i],a[j]=a[j],a[i]
+    size=2
+    while size<=n:
+        w0=cmath.exp(-2j*math.pi/size)
+        for start in range(0,n,size):
+            w=1;half=size//2
+            for k in range(start,start+half):
+                u=a[k];v=w*a[k+half]
+                a[k]=u+v;a[k+half]=u-v;w*=w0
+        size*=2
+    return [{"frequency_hz":i/(n*dt),"amplitude":abs(a[i])/n*(1 if i in (0,n//2) else 2)} for i in range(n//2+1)]

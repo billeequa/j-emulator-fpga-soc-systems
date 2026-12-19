@@ -1,37 +1,25 @@
-# Implementation map — v0.2
+# Implementation status — v0.3
 
-The project is being built incrementally against [SPEC.md](SPEC.md). An executable slice comes before an unimplemented interface. The following map is intended to orient further development and avoid hard coupling to vendor tools.
+Working standalone prototype; [SPEC.md](SPEC.md) remains the longer-term contract.
 
-| Subsystem | Current source / working seam | Next implementation |
+| Area | Implemented | Next |
 |---|---|---|
-| Project and persistence | `jem/project.py`, `project.json`, project-folder source import/clone | Versioned reusable subsystem and board manifests, explicit exported ports, project schema migrations |
-| Hardware representation | Typed elaborated node/port graph and topological combinational schedule | General expression IR, hierarchical elaboration, generated netlists |
-| Time and native kernel | `jem/kernel.c`, `jem/sim.py` | Rational clock periods, priority event queue, reset/power event scheduling, batched observation |
-| HDL | Restricted combinational / clocked imports lowered to native operations | Lexer and AST, parameters, slicing, sequential reset and enable, arbitrary hierarchy; eventual portable HDL export |
-| Register I/O | `jem/mmio.py`, `jem/include/jem.h`, memory maps, generated address headers | Byte enables, field definitions, hardware-updated flags, shadow/commit groups, memory regions, interrupt routing |
-| Processor | `processor_mmio` block and cooperative task ABI with status, result, private state, wait and halt | More general per-instance state, IRQ dispatch and reset handlers, future instruction backend consuming the same bus |
-| FPGA resources | Synthetic per-device logic/register/DSP capacity checks | RAM port and shape constraints, physical pin/clock budgets, IP latency/throughput/cost contracts |
-| Physical modeling | Real algebraic and clocked scalar callbacks, ideal converters and Euler integrator | Vector state, RK4 and exact linear propagation, discontinuity handling, sampled and delayed converters |
-| Experiments | Python API, CSV trace and ordinary scripts under `experiments/` | Named scenario manifests, assertions/sweeps, seed streams and input event replay |
-| Instrumentation | Signal values, scoped traces, time plots and address inspector | Trigger buffers, binary trace format, spectrum/logic viewers, virtual instruments |
-| UI | Local Python HTTP service, static browser HTML/CSS/JS; token, revision checks | Reusable component palette, source tree, graphical register map and bus edges, additional GUI/CLI parity |
-| Verification | `tests/`, generic example project folders | Add acceptance cases from §11 as their corresponding capabilities land |
+| Projects | Folder persistence, native sources, clone, JSON wiring, nested subsystem definitions | Parameters, visual subsystem authoring, migrations |
+| Digital execution | Native C kernel, independent clocks, typed signals, staged edges, reset/enable blocks | Boot/reset sequences, more IP, faster scheduler |
+| Memory | Synchronous RAM, FIFO with full/empty/level, capacity accounting | Dual-clock FIFO, additional RAM modes, streaming interfaces |
+| CPU / bus | Host C task ABI, timed 32-bit MMIO, permissions, one sampled interrupt per task | Multiple interrupt lines, field ownership, byte enables, eventually ARM execution |
+| HDL | Small native Verilog subset, combinational and clocked | Expression AST, arbitrary ports, larger synthesizable subset |
+| FPGA targets | Per-device synthetic logic, register, DSP, RAM-bit limits | Actual device manifests, I/O budgets and latency models |
+| Environment | Real scalars, C/Python models, ideal converters, Euler integrator | Vector state, additional ODE solvers and delays |
+| Instrumentation | Event traces, CSV, bounded trigger capture, uniform sampling, FFT, register inspector | Multi-trigger logic, GUI instruments, scenario replay |
+| Interface | CLI/Python APIs, local browser graph editor, source editor, subsystem pins | Full GUI workflow parity and testing |
 
-## Boundary rules for extension
+## Design boundaries
 
-1. Source files remain native files. JSON describes composition, settings and typed connections. Generated headers and engine artifacts derive from that composition.
-2. Keep simulation logic accessible without a browser. Browser and CLI clients share the project API.
-3. Unsupported HDL and incompatible types must fail explicitly. A resource estimate must never be presented as physical synthesis evidence.
-4. Preserve common virtual time. Clocked logic stages changes simultaneously, bus completions ordered before coincident samples. Any additional event source must join that time system.
-5. Add runnable examples and regression tests when implementing a new subsystem. Existing generic examples are not special component types.
-6. Never load external native programs merely to read or validate project metadata. Simulation must require explicit trust for source imports.
+- JSON is the source of connectivity, not executable code. Native source files stay separate.
+- All components share integer-picosecond virtual time. Clocked outputs commit together; due bus writes precede coincident sampling.
+- Unsupported HDL and incompatible ports fail explicitly. Resource estimates are not device fit or timing guarantees.
+- No vendor-specific runtime, third-party packages, external emulator, or mandatory GUI.
+- Executable source requires explicit trust. Keep extensions small and tested.
 
-## Remaining design decisions
-
-- Hierarchical block manifest and how generated subsystem parameters persist through GUI edits.
-- A broader Verilog AST and which nodes can produce portable synthesizable HDL.
-- Register bank field ownership and processor interrupt dispatch.
-- State serialization capability for native and Python callbacks, before implementing complete snapshots.
-- Efficient observation of fast digital logic without a Python callback or trace allocation for every clock edge.
-
-The initial software is a usable foundation. It does not yet implement the complete R1 contract in SPEC.md.
+Verification: automated regression suite covers timing, typing, adapters, MMIO, hierarchy, storage, interrupt and instrumentation behavior. Browser service and JavaScript syntax are tested; visual browser interaction still needs manual verification.

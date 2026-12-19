@@ -11,7 +11,7 @@ import shutil
 class ValidationError(ValueError):
     pass
 
-# Each block has a single output; input ports are named a, b and clk.
+# Port declarations and kernel operation IDs.
 # The integer kind IDs match kernel.c.
 CATALOG = {
     "constant": (0, [], "fpga"), "clock": (1, [], "system"),
@@ -33,24 +33,42 @@ CATALOG = {
     "python_state": (19, ["a","b","clk"], "environment"),
     "c_state": (19, ["a","b","clk"], "environment"),
     "mmio_register": (20, [], "fpga"),
-    "processor_mmio": (21, ["a","b","clk"], "processor"),
+    "processor_mmio": (21, ["a","b","irq","clk"], "processor"),
     "register_enable": (22, ["a","b","clk"], "fpga"),
     "shift_left": (24, ["a","b"], "fpga"),
     "shift_right": (25, ["a","b"], "fpga"),
     "verilog_seq": (3, ["a","b","clk"], "fpga"),
     "reset_register": (26, ["a","b","clk"], "fpga"),
     "reset_counter": (27, ["b","clk"], "fpga"),
+    "ram": (28, ["a","b","c","d","clk"], "fpga"),
+    "fifo": (29, ["a","b","c","clk"], "fpga"),
+    "subtract": (31, ["a","b"], "fpga"),
+    "subsystem": (-1, [], "fpga"),
 }
+KERNEL_IDS = {k:v[0] for k,v in CATALOG.items()} | {"_fifo_status":30,"_pass":3,"_pass_b":32}
 PROFILES = {
-    "unconstrained": {"logic": None, "registers": None, "dsp": None},
-    "small": {"logic": 25000, "registers": 25000, "dsp": 64},
-    "medium": {"logic": 100000, "registers": 100000, "dsp": 256},
-    "large": {"logic": 500000, "registers": 500000, "dsp": 1024},
+    "unconstrained": {"logic": None, "registers": None, "dsp": None, "ram_bits": None},
+    "small": {"logic": 25000, "registers": 25000, "dsp": 64, "ram_bits": 524288},
+    "medium": {"logic": 100000, "registers": 100000, "dsp": 256, "ram_bits": 2097152},
+    "large": {"logic": 500000, "registers": 500000, "dsp": 1024, "ram_bits": 16777216},
 }
 REAL = {"real_constant","real_add","gain","integrator","dac","python_real","c_real","python_state","c_state"}
 PLUGINS = {"python","c","processor","python_real","c_real","python_state","c_state","processor_mmio"}
 INDEX = re.compile(r"^[A-Za-z_][A-Za-z_0-9-]*$")
 MAX_TIME = 2**64-2
+
+def catalog_info():
+    return {k:{"ports":v[1],"workspace":v[2],"outputs":["out","level","empty","full"] if k=="fifo" else [] if k=="subsystem" else ["out"]} for k,v in CATALOG.items()}
+
+def subsystem_catalog(root):
+    """Read component interface declarations for the browser palette."""
+    result={}
+    for path in sorted((Path(root)/"components").rglob("*.json")):
+        try:
+            ports=json.loads(path.read_text())["ports"]
+            result[path.relative_to(root).as_posix()]={"ports":list(ports.get("inputs",{})),"outputs":list(ports.get("outputs",{}))}
+        except (ValueError,KeyError,TypeError,OSError):continue
+    return result
 
 def ticks(value):
     """Parse integer picoseconds or a unit-bearing decimal, exactly."""
@@ -89,18 +107,6 @@ def safe_source(root, name):
         raise ValidationError(f"Source must be a file inside the project: {name}")
     return p
 
-def parse_verilog(path, width, sequential=False):
-    """Explicitly limited ANSI-style unsigned combinational module."""
-    s=re.sub(r"//[^\n]*|/\*[\s\S]*?\*/","",path.read_text())
-    # Port names intentionally fixed for this first front end.
-    w=r"\[\s*"+str(width-1)+r"\s*:\s*0\s*\]"
-    pat=rf"\s*module\s+\w+\s*\(\s*input\s+{w}\s+a\s*,\s*input\s+{w}\s+b\s*,\s*output\s+{w}\s+y\s*\)\s*;\s*assign\s+y\s*=\s*a\s*([+^&|*])\s*b\s*;\s*endmodule\s*"
-    if sequential:
-        pat=rf"\s*module\s+\w+\s*\(\s*input\s+clk\s*,\s*input\s+{w}\s+a\s*,\s*input\s+{w}\s+b\s*,\s*output\s+reg\s+{w}\s+y\s*\)\s*;\s*always\s*@\s*\(\s*posedge\s+clk\s*\)\s*(?:begin\s+)?y\s*<=\s*a\s*([+^&|*])\s*b\s*;\s*(?:end\s+)?endmodule\s*"
-    m=re.fullmatch(pat,s)
-    if not m:
-        raise ValidationError(f"{path.name}: unsupported Verilog; expected unsigned a,b,y and "+("always @(posedge clk) y <= a OP b" if sequential else "assign y = a OP b"))
-    return {"+":"add","^":"xor","&":"and","|":"or","*":"multiply"}[m[1]]
 
 class Project:
     def __init__(self, path, data):
@@ -174,13 +180,13 @@ class Project:
         return path
     def import_source(self,kind,id,file,**params):
         """Copy a standalone source file into its language workspace."""
-        if kind not in PLUGINS and kind not in ("verilog","verilog_seq"): raise ValidationError("This block does not accept source")
-        ext=".v" if kind in ("verilog","verilog_seq") else ".py" if kind.startswith("python") else ".c"
+        if kind not in PLUGINS and kind not in ("verilog","verilog_seq","subsystem"): raise ValidationError("This block does not accept source")
+        ext=".json" if kind=="subsystem" else ".v" if kind in ("verilog","verilog_seq") else ".py" if kind.startswith("python") else ".c"
         source=Path(file).resolve()
         if source.suffix.lower()!=ext or not source.is_file(): raise ValidationError(f"Expected an existing {ext} source")
         if not INDEX.fullmatch(id) or any(n["id"]==id for n in self.data["nodes"]):
             raise ValidationError(f"Invalid or duplicate component {id}")
-        dest=self.root/"src"/CATALOG[kind][2]/(id+ext)
+        dest=self.root/"components"/(id+ext) if kind=="subsystem" else self.root/"src"/CATALOG[kind][2]/(id+ext)
         dest.parent.mkdir(parents=True,exist_ok=True)
         if dest.resolve()!=source:
             if dest.exists(): raise ValidationError(f"Source already exists: {dest}")
@@ -249,97 +255,8 @@ class Project:
             if os.path.exists(tmp): os.unlink(tmp)
         return self
     def elaborate(self,policy=None):
-        d=self.data
-        if d.get("schema")!=1: raise ValidationError("Unsupported project schema")
-        policy=policy or d.get("policy","advisory")
-        if policy not in ("strict","advisory","unconstrained"): raise ValidationError("Unknown policy")
-        devices=d["devices"]
-        for id,dev in devices.items():
-            if not INDEX.fullmatch(id): raise ValidationError(f"Invalid device {id}")
-            for k in ("logic","registers","dsp"):
-                v=dev["resources"][k]
-                if v is not None and (type(v)!=int or v<0): raise ValidationError(f"Invalid {id}.{k} budget")
-        nodes=copy.deepcopy(d["nodes"]); ids={}
-        for i,n in enumerate(nodes):
-            id=n["id"]; k=n["kind"]; p=n.setdefault("params",{})
-            if not INDEX.fullmatch(id) or id in ids or k not in CATALOG: raise ValidationError(f"Invalid or duplicate node {id}")
-            ids[id]=i
-            width=p.get("width",32 if k=="mmio_register" else 8)
-            if type(width)!=int or not 1<=width<=64: raise ValidationError(f"{id}: width must be 1..64")
-            n["width"]=1 if k=="clock" else 64 if k in REAL else width
-            n["type"]="real" if k in REAL else "clock" if k=="clock" else "uint"
-            n["ports"]=CATALOG[k][1]; n["inputs"]={}; n["lowered"]=k
-            n["initial"]=_number(p.get("initial",p.get("value",0)),id) if k in REAL else _uint(p.get("initial",p.get("value",0)),n["width"],id)
-            if k=="constant": n["initial"]=_uint(p.get("value",0),width,id)
-            if k=="real_constant": n["initial"]=_number(p.get("value",0),id)
-            if k=="clock":
-                n["period"]=ticks(p.get("period","10ns")); n["first"]=ticks(p.get("first_edge",n["period"]))
-                if n["period"]<2 or n["first"]<1 or n["initial"]!=0: raise ValidationError(f"{id}: clock needs period >= 2ps, positive first edge and initial 0")
-            if k in ("counter","reset_counter"): n["param"]=_uint(p.get("increment",1),width,id)
-            if k in ("gain","adc","dac"):
-                n["param"]=_number(p.get("scale",1),id)
-                if k in ("adc","dac") and n["param"]<=0: raise ValidationError(f"{id}: scale must be > 0")
-            if k in PLUGINS or k in ("verilog","verilog_seq"):
-                n["source"]=safe_source(self.path.parent,p.get("source"))
-                if k in ("verilog","verilog_seq"): n["lowered"]=parse_verilog(n["source"],width,k=="verilog_seq")
-                else: n["param"]=_number(p.get("param",0),id) if k in REAL else _uint(p.get("param",0),64,id)
-            if CATALOG[k][2]=="fpga" and n.get("device") not in devices:
-                raise ValidationError(f"{id}: choose existing FPGA device")
-        for wire in d["connections"]:
-            a,sep,o=wire["from"].rpartition("."); b,sep2,p=wire["to"].rpartition(".")
-            if not sep or not sep2 or a not in ids or b not in ids or o!="out" or p not in nodes[ids[b]]["ports"]:
-                raise ValidationError(f"Unknown port: {wire}")
-            src=nodes[ids[a]]; dst=nodes[ids[b]]
-            if p in dst["inputs"]: raise ValidationError(f"Multiple writers: {b}.{p}")
-            expected="clock" if p=="clk" else "real" if dst["kind"] in {"real_add","gain","integrator","adc","python_real","c_real","python_state","c_state"} else "uint"
-            if expected!=src["type"]: raise ValidationError(f"Type mismatch: {a}.out ({src['type']}) -> {b}.{p} ({expected})")
-            if expected=="uint":
-                sz=1 if dst["kind"] in ("register_enable","reset_register","reset_counter") and p=="b" else dst["params"].get("width",32 if dst["kind"]=="mmio_register" else 8)
-                if src["width"]!=sz: raise ValidationError(f"Width mismatch: {a}.out -> {b}.{p}")
-            dst["inputs"][p]=ids[a]
-        for n in nodes:
-            required={"clk"} if n["kind"]=="processor_mmio" else set(n["ports"])
-            if not required<=set(n["inputs"]): raise ValidationError(f"{n['id']}: missing ports {required-set(n['inputs'])}")
-        comb={i for i,n in enumerate(nodes) if n["ports"] and "clk" not in n["ports"]}
-        order=[]; visiting=set(); done=set()
-        def visit(i):
-            if i in visiting: raise ValidationError(f"Combinational cycle at {nodes[i]['id']}")
-            if i in done or i not in comb: return
-            visiting.add(i)
-            for j in nodes[i]["inputs"].values(): visit(j)
-            visiting.remove(i); done.add(i); order.append(i)
-        for i in sorted(comb): visit(i)
-        # Propagate digital clock domains through combinational paths.
-        domains=[set() for n in nodes]
-        for i,n in enumerate(nodes):
-            if "clk" in n["ports"]: domains[i]={n["inputs"]["clk"]}
-        for i in order:
-            domains[i]=set().union(*(domains[j] for j in nodes[i]["inputs"].values()))
-        warnings=[]
-        for n in nodes:
-            if "clk" in n["ports"]:
-                c=n["inputs"]["clk"]
-                for p,j in n["inputs"].items():
-                    if p!="clk" and domains[j]-{c}:
-                        if n["params"].get("allow_async") is not True: raise ValidationError(f"{n['id']}.{p}: crossing clock domains; explicit allow_async required in v0.1")
-                        warnings.append(f"{n['id']}.{p}: raw asynchronous crossing (no metastability model)")
-        from .mmio import validate_buses
-        validate_buses(d.get("buses",{}),nodes)
-        resources={id:{k:0 for k in ("logic","registers","dsp")} for id in devices}
-        for n in nodes:
-            if CATALOG[n["kind"]][2]!="fpga": continue
-            r=resources[n["device"]]; k=n["lowered"]; w=n["width"]
-            if k=="mmio_register" or "clk" in n["ports"]: r["registers"]+=w
-            if k in ("counter","add","xor","and","or","not","register_enable","shift_left","shift_right","reset_register","reset_counter"): r["logic"]+=w
-            if k=="multiply": r["dsp"]+=((w+17)//18)**2
-        for id,r in resources.items():
-            for k,v in r.items():
-                limit=devices[id]["resources"][k]
-                if limit is not None and v>limit and policy!="unconstrained":
-                    msg=f"{id}: {k} estimate {v} exceeds {limit}"
-                    if policy=="strict": raise ValidationError(msg)
-                    warnings.append(msg)
-        return nodes,order,{"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"model":"synthetic estimates, not synthesis"}
+        from .graph import elaborate
+        return elaborate(self,policy)
     def check(self,policy=None):
         return self.elaborate(policy)[2]
     def build(self,policy=None,trust=False):
