@@ -6,6 +6,8 @@ import sys
 from .project import Project, ValidationError, CATALOG, PROFILES, manifest_path, ticks, catalog_info
 from .sim import export_csv
 from .instrument import capture, sample, spectrum
+from .accuracy import verify, numerical_report
+from .benchmark import benchmark
 
 def demo(path,profile="unconstrained"):
     p=Project.new(path,profile)
@@ -23,7 +25,7 @@ def readval(s):
     except json.JSONDecodeError: return s
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.4")
+    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.5")
     sub=parser.add_subparsers(dest="command",required=True)
     p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",default="unconstrained"); p.add_argument("--demo",action="store_true")
     p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
@@ -44,13 +46,25 @@ def main(argv=None):
     p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile")
     p=sub.add_parser("check",aliases=["resources"]); p.add_argument("path"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
     p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--transactions",action="store_true"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
+    p.add_argument("--engine",choices=["auto","native","reference"],default="auto")
+    p.add_argument("--max-events",type=int,default=100000);p.add_argument("--max-samples",type=int,default=100001)
+    p.add_argument("--sample-period");p.add_argument("--no-trace",action="store_true")
+    p=sub.add_parser("verify");p.add_argument("path");p.add_argument("reference");p.add_argument("--trust",action="store_true")
+    p.add_argument("--engine",choices=["auto","native","reference"],default="auto");p.add_argument("--max-events",type=int,default=100000)
+    sub.add_parser("accuracy")
+    p=sub.add_parser("benchmark");p.add_argument("--cycles",type=int,default=50000);p.add_argument("--repeats",type=int,default=3)
     p=sub.add_parser("capture"); p.add_argument("path"); p.add_argument("trigger"); p.add_argument("--duration",default="1us"); p.add_argument("--probe",action="append",default=[]); p.add_argument("--threshold",type=float,default=0.5); p.add_argument("--edge",choices=["rising","falling","either"],default="rising"); p.add_argument("--pre",type=int,default=128); p.add_argument("--post",type=int,default=128); p.add_argument("--trust",action="store_true"); p.add_argument("--csv")
     p=sub.add_parser("spectrum"); p.add_argument("path"); p.add_argument("signal"); p.add_argument("--period",default="10ns"); p.add_argument("--count",type=int,default=1024); p.add_argument("--trust",action="store_true")
     p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
     sub.add_parser("catalog")
     a=parser.parse_args(argv)
+    exit_code=0
     try:
-        if a.command=="catalog":
+        if a.command=="accuracy":
+            result=numerical_report();exit_code=0 if result["passed"] else 1
+        elif a.command=="benchmark":
+            result=benchmark(a.cycles,a.repeats);exit_code=0 if result["passed"] else 1
+        elif a.command=="catalog":
             result={"blocks":catalog_info(),"profiles":PROFILES}
         elif a.command=="new":
             if manifest_path(a.path).exists(): raise ValidationError("Project already exists")
@@ -79,12 +93,12 @@ def main(argv=None):
             elif a.command=="clone":result=p.clone(a.destination).data
             elif a.command=="transact":
                 with p.build(trust=a.trust) as s:
-                    s.run(a.duration,[])
+                    s.run(a.duration,trace=False)
                     result=s.transact(a.bus,a.op,a.address,a.value)
                     result["registers"]=s.registers()
             elif a.command=="registers":
                 with p.build(trust=a.trust) as s:
-                    s.run(a.duration,[])
+                    s.run(a.duration,trace=False)
                     result={"time_ps":s.time_ps,"registers":s.registers(),"transactions":s.transactions()}
             elif a.command=="remove": p.remove(a.id).save(); result=p.data
             elif a.command=="disconnect": p.disconnect(a.destination).save(); result=p.data
@@ -99,15 +113,25 @@ def main(argv=None):
             elif a.command=="spectrum":
                 with p.build(trust=a.trust) as s:
                     result={"signal":a.signal,"period_ps":ticks(a.period),"bins":spectrum(sample(s,a.signal,a.period,a.count),a.period)}
+            elif a.command=="verify":
+                result=verify(p,json.loads(Path(a.reference).read_text()),trust=a.trust,engine=a.engine,max_events=a.max_events)
+                exit_code=0 if result["passed"] else 1
             elif a.command=="run":
+                if a.no_trace and a.csv:raise ValidationError("CSV requires tracing")
+                if a.clock and (a.csv or a.sample_period):raise ValidationError("Clock stepping does not collect traces")
                 with p.build(a.policy,trust=a.trust) as s:
                     if a.clock:
-                        result=s.step(a.clock,a.edges)
+                        result=s.step(a.clock,a.edges,max_events=a.max_events,engine=a.engine)
                     else:
-                        trace=s.run(a.duration,a.probe)
+                        trace=s.run(a.duration,a.probe,max_events=a.max_events,sample_period=a.sample_period,
+                                    trace=not a.no_trace,engine=a.engine,max_samples=a.max_samples)
                         if a.csv: export_csv(a.csv,trace)
                         result={"final":s.state(),"samples":len(trace),"trace":trace if not a.csv else None}
+                        if a.csv:result["trace_path"]=str(Path(a.csv).resolve())
+                    result["execution"]=s.last_run
                     if a.transactions:result["transactions"]=s.transactions();result["registers"]=s.registers()
-        print(json.dumps({"ok":True,"result":result},allow_nan=False)); return 0
+        print(json.dumps({"schema":1,"ok":exit_code==0,"result":result},allow_nan=False)); return exit_code
     except (ValidationError,ValueError,OSError,KeyError,TypeError) as e:
-        print(json.dumps({"ok":False,"error":str(e)})); return 2
+        result={"schema":1,"ok":False,"error":str(e)}
+        if hasattr(e,"details"):result["execution"]=e.details
+        print(json.dumps(result)); return 2

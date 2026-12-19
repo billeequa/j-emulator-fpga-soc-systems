@@ -41,14 +41,8 @@ def sample(sim,signal,period,count,max_events=100000):
     sim.peek(signal)
     start=sim.time_ps
     if start+(count-1)*dt>MAX_TIME:raise ValidationError("Time overflow")
-    result=[];events=0
-    for i in range(count):
-        target=start+i*dt
-        while sim.time_ps<target:
-            if events>=max_events:raise ValidationError("Sample event limit reached")
-            sim._advance(target);events+=1
-        result.append(sim.peek(signal))
-    return result
+    trace=sim.run((count-1)*dt,[signal],max_events=max_events,sample_period=dt,max_samples=count)
+    return [row[signal] for row in trace]
 
 def spectrum(values,period):
     """One-sided rectangular-window FFT amplitude spectrum (not PSD)."""

@@ -1,8 +1,9 @@
 """ctypes binding to the native event kernel."""
 import ctypes as ct
 import csv
+import hashlib
+from collections import OrderedDict
 import importlib.util
-import math
 import os
 from pathlib import Path
 import shlex
@@ -10,8 +11,9 @@ import struct
 import subprocess
 import sys
 import tempfile
-from .project import KERNEL_IDS, MAX_TIME, PLUGINS, ValidationError, ticks, _uint, _number
+from .project import KERNEL_IDS, MAX_TIME, PLUGINS, ValidationError, _uint, _number
 from .mmio import BusRuntime, Request, OPS, validate_buses, address
+from .execution import BatchResult
 
 U=ct.c_uint64
 CB=ct.CFUNCTYPE(U,U,U,U,U,U)
@@ -19,8 +21,8 @@ TASK_CB=ct.CFUNCTYPE(U,U,U,U,U,U,U,U)
 EXPR_CB=ct.CFUNCTYPE(U,ct.POINTER(U))
 REAL_CB=ct.CFUNCTYPE(ct.c_double,ct.c_double,ct.c_double,U,ct.c_double,ct.c_double)
 class Node(ct.Structure):
-    _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),("c",ct.c_int),("d",ct.c_int),("input_width",ct.c_int),("frac_bits",ct.c_int),
-              ("mask",U),("init",U),("param",U),("period",U),("first",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB),("expr_fn",EXPR_CB),("table",ct.POINTER(U)),("coefficient",ct.c_double)]
+    _fields_=[("kind",ct.c_int),("a",ct.c_int),("b",ct.c_int),("clk",ct.c_int),("c",ct.c_int),("d",ct.c_int),("input_width",ct.c_int),("frac_bits",ct.c_int),("is_real",ct.c_int),
+              ("mask",U),("init",U),("param",U),("period",U),("first",U),("half",U),("half_rem",U),("half_den",U),("first_rem",U),("fn",CB),("real_fn",REAL_CB),("task_fn",TASK_CB),("expr_fn",EXPR_CB),("table",ct.POINTER(U)),("coefficient",ct.c_double)]
 def bits(v): return struct.unpack("=Q",struct.pack("=d",v))[0]
 def real(v): return struct.unpack("=d",struct.pack("=Q",v))[0]
 
@@ -31,18 +33,32 @@ class TaskOutput(ct.Structure):
     _fields_=[("operation",ct.c_uint32),("address",ct.c_uint32),("value",ct.c_uint32),
               ("reserved",ct.c_uint32),("delay_ps",U),("state",U),("output",U)]
 
-def compile_lib(source, build):
+_CACHE=OrderedDict()
+
+def compile_lib(source, build, cache=False):
     source=Path(source)
     suffix=".dylib" if sys.platform=="darwin" else ".dll" if os.name=="nt" else ".so"
     compiler=shlex.split(os.environ.get("CC","cc"))
     flags=["-std=c11","-O2","-shared","-I",str(Path(__file__).with_name("include"))]+([] if os.name=="nt" else ["-fPIC"])
-    # Custom imports are compiled fresh, including any changed local headers.
+    # Only engine and generated stateless expression code can be reused.
+    # Imported executable models always compile fresh, preserving instance state.
+    key=None
+    if cache:
+        h=hashlib.sha256(repr((compiler,flags,sys.platform)).encode())
+        sources=sorted(source.parent.glob("*.c")) if source.name=="kernel.c" else [source]
+        for file in sources:h.update(file.name.encode());h.update(file.read_bytes())
+        key=h.digest()
+        if key in _CACHE:_CACHE.move_to_end(key);return _CACHE[key]
     build.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(suffix=suffix,dir=build); os.close(fd)
     try:
         r=subprocess.run(compiler+flags+[str(source),"-o",tmp]+([] if os.name=="nt" else ["-lm"]),capture_output=True,text=True,timeout=60)
         if r.returncode: raise ValidationError(f"Compiler failed for {source.name}:\n{r.stderr}")
-        return ct.CDLL(tmp)
+        lib=ct.CDLL(tmp)
+        if key is not None:
+            _CACHE[key]=lib
+            if len(_CACHE)>16:_CACHE.popitem(last=False)
+        return lib
     except (OSError,subprocess.TimeoutExpired) as e: raise ValidationError(f"Compiler unavailable or timed out: {e}") from e
 
 class Simulation:
@@ -50,7 +66,8 @@ class Simulation:
         self.nodes,self.order,self.report=project.elaborate(policy)
         self.ids={n["id"]:i for i,n in enumerate(self.nodes)}
         self.aliases=self.report["aliases"]
-        self.errors=[]; self.keep=[]; self.handle=None
+        self.errors=[]; self.keep=[]; self.handle=None;self.last_run=None
+        self._native_safe=not any(n["kind"].startswith("python") or n["kind"]=="processor_mmio" for n in self.nodes)
         self.bus=BusRuntime(validate_buses(project.data.get("buses",{}),self.nodes))
         self.tasks={}; self._issued=[]; self._host_result=None
         self.temp=tempfile.TemporaryDirectory(prefix="jem-")
@@ -59,13 +76,16 @@ class Simulation:
             self.temp.cleanup()
             raise ValidationError("Project imports executable C/Python; use trust=True or --trust only for reviewed code")
         try:
-            self.lib=compile_lib(Path(__file__).with_name("kernel.c"),build)
+            self.lib=compile_lib(Path(__file__).with_name("kernel.c"),build,cache=True)
             for name,args,out in [
-                ("jem_create",[ct.POINTER(Node),ct.c_size_t,ct.POINTER(ct.c_size_t),ct.c_size_t],ct.c_void_p),
+                ("jem_create",[ct.POINTER(Node),ct.c_size_t,ct.POINTER(ct.c_size_t),ct.c_size_t,ct.POINTER(ct.c_size_t),ct.POINTER(ct.c_size_t)],ct.c_void_p),
                 ("jem_free",[ct.c_void_p],None),("jem_time",[ct.c_void_p],U),
                 ("jem_value",[ct.c_void_p,ct.c_size_t],U),("jem_next",[ct.c_void_p],U),
                 ("jem_step",[ct.c_void_p,U],ct.c_int),("jem_set",[ct.c_void_p,ct.c_size_t,U],ct.c_int),
                 ("jem_memory_word",[ct.c_void_p,ct.c_size_t,ct.c_size_t],U),
+                ("jem_bad",[ct.c_void_p],ct.c_size_t),("jem_bad_time",[ct.c_void_p],U),
+                ("jem_incremental",[ct.c_void_p,ct.c_int],None),
+                ("jem_batch",[ct.c_void_p,U,U,ct.c_int,U,ct.POINTER(ct.c_size_t),ct.c_size_t,ct.POINTER(U),ct.c_size_t,ct.POINTER(BatchResult)],ct.c_int),
                 ("jem_prepare",[ct.c_void_p,U],ct.c_int),("jem_mmio_write",[ct.c_void_p,ct.c_size_t,U],ct.c_int)]:
                 f=getattr(self.lib,name); f.argtypes=args; f.restype=out
             arr=(Node*len(self.nodes))()
@@ -73,7 +93,7 @@ class Simulation:
             if any(n["lowered"] in ("_expression","_pack") for n in self.nodes):
                 from .hdl import native_source
                 source=build/"expressions.c";source.write_text(native_source(self.nodes))
-                expr_lib=compile_lib(source,build);self.keep.append(expr_lib)
+                expr_lib=compile_lib(source,build,cache=True);self.keep.append(expr_lib)
             for i,n in enumerate(self.nodes):
                 k=n["kind"]; lowered=n["lowered"]; p=n["inputs"]
                 initial=bits(n["initial"]) if n["type"]=="real" else n["initial"]
@@ -90,10 +110,17 @@ class Simulation:
                     if k=="processor_mmio":task_fn=cb
                     elif n["type"]=="real": real_fn=cb
                     else: fn=cb
-                arr[i]=Node(KERNEL_IDS[lowered],p.get("a",-1),p.get("b",-1),p.get(n.get("clock_port"),-1),p.get("irq",p.get("c",-1)),p.get("reset",p.get("d",-1)),n.get("input_width",0),n.get("frac_bits",0),
-                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),fn,real_fn,task_fn,expr_fn,table,n.get("coefficient",0))
+                arr[i]=Node(KERNEL_IDS[lowered],p.get("a",-1),p.get("b",-1),p.get(n.get("clock_port"),-1),p.get("irq",p.get("c",-1)),p.get("reset",p.get("d",-1)),n.get("input_width",0),n.get("frac_bits",0),int(n["type"]=="real"),
+                            2**n["width"]-1,initial,param,n.get("period",0),n.get("first",0),n.get("half",0),n.get("half_rem",0),n.get("half_den",1),n.get("first_rem",0),fn,real_fn,task_fn,expr_fn,table,n.get("coefficient",0))
             order=(ct.c_size_t*len(self.order))(*self.order)
-            self.handle=self.lib.jem_create(arr,len(arr),order,len(order))
+            # Dependency lists include every input, not just the common a/b pins.
+            downstream=[[] for _ in self.nodes]
+            for j in self.order:
+                for i in set(self.nodes[j]["inputs"].values()):downstream[i].append(j)
+            offsets=[0];deps=[]
+            for group in downstream:deps.extend(group);offsets.append(len(deps))
+            offsets=(ct.c_size_t*len(offsets))(*offsets);deps=(ct.c_size_t*len(deps))(*deps)
+            self.handle=self.lib.jem_create(arr,len(arr),order,len(order),offsets,deps)
             if not self.handle: raise MemoryError("Native kernel allocation failed")
             self._check()
         except BaseException:
@@ -160,9 +187,8 @@ class Simulation:
         except AttributeError as e: raise ValidationError(f"{path.name}: missing exported {entry}") from e
     def _check(self):
         if self.errors: raise ValidationError(self.errors[0])
-        for i,n in enumerate(self.nodes):
-            if n["type"]=="real" and not math.isfinite(real(self.lib.jem_value(self.handle,i))):
-                raise ValidationError(f"{n['id']}: nonfinite numeric result at {self.time_ps}ps")
+        bad=self.lib.jem_bad(self.handle)
+        if bad<len(self.nodes):raise ValidationError(f"{self.nodes[bad]['id']}: nonfinite numeric result at {self.lib.jem_bad_time(self.handle)}ps")
     def _id(self,id):
         id=self.aliases.get(id,id).removesuffix(".out")
         if id not in self.ids: raise ValidationError(f"Unknown signal {id}")
@@ -229,31 +255,12 @@ class Simulation:
         if r<0: raise ValidationError("Cannot reverse time")
         self._check()
         return r
-    def run(self,duration,probes=None,max_events=100_000):
-        end=self.time_ps+ticks(duration)
-        if end>MAX_TIME: raise ValidationError("Time overflow")
-        probes=[*self.ids,*self.aliases] if probes is None else probes
-        for p in probes: self.peek(p)
-        def row(): return {"time_ps":self.time_ps,**{p:self.peek(p) for p in probes}}
-        trace=[row()]
-        events=0
-        while self.time_ps<end:
-            if events>=max_events: raise ValidationError("Event limit reached; use a smaller run interval")
-            self._advance(end); trace.append(row()); events+=1
-        return trace
-    def step(self,clock,edges=1,max_events=100_000):
-        i=self._id(clock)
-        if self.nodes[i]["kind"]!="clock" or type(edges)!=int or not 1<=edges<=max_events:
-            raise ValidationError("Select a clock and positive bounded edge count")
-        seen=0; events=0
-        while seen<edges:
-            if events>=max_events: raise ValidationError("Step event limit reached")
-            t=self.lib.jem_next(self.handle)
-            if t==2**64-1: raise ValidationError("No future clock edge")
-            old=self.peek(clock); self._advance(t)
-            if old==0 and self.peek(clock)==1: seen+=1
-            events+=1
-        return self.state()
+    def run(self,duration,probes=None,max_events=100_000,*,sample_period=None,trace=True,engine="auto",max_samples=100001):
+        from .execution import run
+        return run(self,duration,probes,max_events,sample_period,trace,engine,max_samples)
+    def step(self,clock,edges=1,max_events=100_000,*,engine="auto"):
+        from .execution import step
+        return step(self,clock,edges,max_events,engine)
     def close(self):
         if self.handle:
             self.lib.jem_free(self.handle); self.handle=None

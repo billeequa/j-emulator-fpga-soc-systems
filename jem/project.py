@@ -98,15 +98,15 @@ def subsystem_catalog(root):
 
 def ticks(value):
     """Parse integer picoseconds or a unit-bearing decimal, exactly."""
-    from decimal import Decimal, InvalidOperation
+    from fractions import Fraction
     m = re.fullmatch(r"(\d+(?:\.\d+)?)(ps|ns|us|ms|s)?", str(value).strip())
     if not m:
         raise ValidationError(f"Invalid time {value!r}; use e.g. 10ns")
     try:
-        n = Decimal(m[1])*{"ps":1,"ns":1000,"us":10**6,"ms":10**9,"s":10**12,None:1}[m[2]]
-    except InvalidOperation as e:
+        n = Fraction(m[1])*{"ps":1,"ns":1000,"us":10**6,"ms":10**9,"s":10**12,None:1}[m[2]]
+    except (ValueError, ZeroDivisionError) as e:
         raise ValidationError("Invalid time") from e
-    if n!=int(n) or n>MAX_TIME:
+    if n.denominator!=1 or n>MAX_TIME:
         raise ValidationError("Time must fit integer picoseconds")
     return int(n)
 

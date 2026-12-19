@@ -101,10 +101,11 @@ class Workspace:
             if action=="transact":
                 result=self.sim.transact(body["bus"],body["op"],body["address"],body.get("value",0))
                 return {"result":result,"registers":self.sim.registers(),"final":self.sim.state()}
-            if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1))}
+            if action=="step": return {"final":self.sim.step(body["clock"],body.get("edges",1)),"execution":self.sim.last_run}
             if action=="set":
                 self.sim.set(body["id"],body["value"]); return {"final":self.sim.state()}
-            return {"trace":self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=20_000),"final":self.sim.state()}
+            trace=self.sim.run(body.get("duration","100ns"),body.get("probes"),max_events=min(body.get("max_events",20000),1000000),sample_period=body.get("sample_period"),trace=not body.get("no_trace",False))
+            return {"trace":trace,"final":self.sim.state(),"execution":self.sim.last_run}
         raise ValidationError("Unknown action")
 def serve(path,port=8765):
     workspace=Workspace(path)

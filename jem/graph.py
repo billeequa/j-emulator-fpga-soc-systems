@@ -5,6 +5,7 @@ from .signals import width
 from .ip import configure, resources as use_resources, ONE_BIT
 from .wiring import wire_graph
 from .targets import validate as validate_target
+from .clocks import configure_clock
 
 def elaborate(self,policy=None):
     d=self.data
@@ -34,8 +35,8 @@ def elaborate(self,policy=None):
         if k in ("constant","input_pin"): n["initial"]=_uint(p.get("value",0),w,id)
         if k=="real_constant": n["initial"]=_number(p.get("value",0),id)
         if k=="clock":
-            n["period"]=ticks(p.get("period","10ns")); n["first"]=ticks(p.get("first_edge",n["period"]))
-            if n["period"]<2 or n["first"]<1 or n["initial"]!=0: raise ValidationError(f"{id}: clock needs period >= 2ps, positive first edge and initial 0")
+            n.update(configure_clock(p,id))
+            if n["initial"]!=0: raise ValidationError(f"{id}: clock initial value must be 0")
         if k in ("counter","reset_counter"): n["param"]=_uint(p.get("increment",1),w,id)
         if k in ("gain","adc","dac"):
             n["param"]=_number(p.get("scale",1),id)
@@ -86,6 +87,27 @@ def elaborate(self,policy=None):
         if n.get("clock_port"): domains[i]={n["inputs"][n["clock_port"]]}
     for i in order:
         domains[i]=set().union(*(domains[j] for j in nodes[i]["inputs"].values()))
+    clocks_report={n["id"]:{"period_ps":n["period_exact_ps"],"first_edge_ps":n["first"],
+                               "first_edge_fraction":{"numerator":n["first_rem"],"denominator":n["half_den"]},
+                               "quantization":"floor, <1ps", "duty_cycle_nominal":0.5}
+                   for n in nodes if n["kind"]=="clock"}
+    solvers={}
+    methods={"integrator":("euler",1),"linear_state":("exact_held_linear",None),
+             "python_ode":("scalar_rk4",4),"c_ode":("scalar_rk4",4),"state_space":("coupled_linear_rk4",4)}
+    for n in nodes:
+        if n["kind"] not in methods:continue
+        c=nodes[n["inputs"][n["clock_port"]]];clock=clocks_report[c["id"]]
+        max_step=ticks(n["params"]["max_step"]) if "max_step" in n["params"] else None
+        period=c["period_exact_ps"]
+        ceil_period=(period["numerator"]+period["denominator"]-1)//period["denominator"]
+        if max_step is not None and max(c["first"],ceil_period)>max_step:
+            raise ValidationError(f"{n['id']}: sample interval exceeds max_step; choose a faster clock")
+        method,order_expected=methods[n["kind"]]
+        solvers[n["id"]]={"method":method,"expected_order":order_expected,"precision":"binary64",
+                          "clock":c["id"],"period_ps":clock["period_ps"],"max_step_ps":max_step,
+                          "input_policy":"previous settled sample held over interval",
+                          "output_policy":"publish at rising edges",
+                          "accuracy_limit":"fixed step; stability and modeling bandwidth must be verified by user"}
     warnings=[]
     for n in nodes:
         if n.get("clock_port"):
@@ -115,4 +137,4 @@ def elaborate(self,policy=None):
                 msg=f"{id}: {k} estimate {v} exceeds {limit}"
                 if policy=="strict": raise ValidationError(msg)
                 warnings.append(msg)
-    return nodes,order,{"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"model":"synthetic estimates, not synthesis"}
+    return nodes,order,{"resources":resources,"limits":{k:v["resources"] for k,v in devices.items()},"warnings":warnings,"aliases":aliases,"clocks":clocks_report,"solvers":solvers,"model":"synthetic estimates, not synthesis"}

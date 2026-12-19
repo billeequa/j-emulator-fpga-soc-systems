@@ -2,7 +2,7 @@
 
 A lightweight, standalone simulation platform for FPGA logic, embedded C software and external dynamical systems. A shared, typed graph connects all three environments; a local browser editor, CLI and Python API operate on the same project files.
 
-**v0.4.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
+**v0.5.0 — development prototype.** See [current status](IMPLEMENTATION.md), [the specification](SPEC.md) and [API notes](docs/API.md).
 
 ## Install and run
 
@@ -17,7 +17,7 @@ python3 -m jem run demo --clock clk --edges 4
 python3 -m jem serve demo
 ```
 
-Open http://127.0.0.1:8765 for the graphical editor; stop with Ctrl+C. The CLI emits JSON and returns nonzero on errors. Use `python3 -m jem --help` and `python3 -m jem catalog` to discover commands and ports.
+Open http://127.0.0.1:8765 for the graphical editor; stop with Ctrl+C. The CLI emits versioned JSON and returns nonzero on errors or failed verification. Use `python3 -m jem --help` and `python3 -m jem catalog` to discover commands and ports.
 
 ## Projects are folders
 
@@ -66,6 +66,22 @@ python3 -m unittest discover -s tests -v
 ```
 
 **Trust:** only execute reviewed C/Python files. Source imports execute on the host without a sandbox; they require explicit `--trust` or `build(trust=True)`. Validation alone does not execute imported code.
+
+## Performance and numerical verification
+
+Run longer simulations without constructing a waveform for every event:
+
+```sh
+python3 -m jem run examples/digital --duration 1ms --no-trace --max-events 200000
+python3 -m jem run examples/extended --duration 10us --probe oscillator.x0 --sample-period 1us
+python3 -m jem accuracy
+python3 -m jem verify examples/extended examples/extended/experiments/reference.json
+python3 -m jem benchmark --cycles 50000 --repeats 3
+```
+
+The default engine automatically batches eligible events in C; `--engine reference` uses host-coordinated, full-settle execution for comparison. No modeled clock cycles are skipped. Python and timed processor transaction callbacks use the reference path. Every run reports its selected engine, event/sample counts, limits, wall time and virtual time. Clocks support fractional periods and rational frequencies without cumulative rounding drift.
+
+Numerical tests compare against independent analytic solutions and check convergence under step refinement. The `verify` command compares exact digital values and real values against supplied time-indexed reference data and tolerances. Failed comparisons return exit status 1; invalid requests and runtime errors return 2. See [API notes](docs/API.md#numerical-verification) for reference format and solver limitations.
 
 ## Engineering principles
 

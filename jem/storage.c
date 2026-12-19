@@ -1,7 +1,7 @@
 /* Included by kernel.c; memory state belongs to a simulator instance. */
 typedef struct {
     uint64_t *words;
-    uint64_t aux;
+    uint64_t aux, held_a, held_b;
     size_t read, write, count, depth;
 } Storage;
 

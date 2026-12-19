@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "description": "Analytic oscillator cos(100000 t), -sin(100000 t) with t in seconds.",
+  "tolerance": {
+    "atol": 1e-06,
+    "rtol": 0
+  },
+  "samples": [
+    {
+      "time": "0us",
+      "values": {
+        "oscillator.x0": 1.0,
+        "oscillator.x1": -0.0
+      }
+    },
+    {
+      "time": "1us",
+      "values": {
+        "oscillator.x0": 0.9950041652780258,
+        "oscillator.x1": -0.09983341664682815
+      }
+    },
+    {
+      "time": "2us",
+      "values": {
+        "oscillator.x0": 0.9800665778412416,
+        "oscillator.x1": -0.19866933079506122
+      }
+    },
+    {
+      "time": "5us",
+      "values": {
+        "oscillator.x0": 0.8775825618903728,
+        "oscillator.x1": -0.479425538604203
+      }
+    },
+    {
+      "time": "10us",
+      "values": {
+        "oscillator.x0": 0.5403023058681398,
+        "oscillator.x1": -0.8414709848078965
+      }
+    }
+  ]
+}

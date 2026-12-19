@@ -1,4 +1,4 @@
-# Practical API notes (v0.4)
+# Practical API notes (v0.5)
 
 ## Graph and HDL
 
@@ -17,7 +17,7 @@ Equivalent CLI: `new`, `add`, `connect`, `check`, `run`. Use `ports PROJECT` for
 
 ### Bit vectors and Verilog
 
-Digital signals are raw unsigned 1–64-bit vectors; signed IP explicitly uses two’s-complement representation. Real values are binary64. Clocks have integer-picosecond periods ≥2 ps.
+Digital signals are raw unsigned 1–64-bit vectors; signed IP explicitly uses two’s-complement representation. Real values are binary64. Clock periods are rational and ≥2 ps; event timestamps remain integer picoseconds.
 
 ```python
 p.add("constant", "word", width="[15..0]", value="16'hABCD")
@@ -142,7 +142,52 @@ Each CLI invocation starts from reset; Python and the browser service maintain a
 - `python_ode` / `c_ode`: scalar RK4, derivative takes a,b,time_ps,state,param. Inputs held during each step; callback must be pure.
 - `state_space`: joint RK4 update of x′ = A x + B a (one scalar input a, 1–32 real states). Define A as square array, B and x0 as equal-length arrays. Outputs `x0`, `x1`, …; out is the first state. All stages treat the coupled state together.
 
-The newer solvers integrate between successive rising edges from virtual time zero; inputs are sampled at the completing edge and held for the numerical interval. Step size and stability are the modeler's responsibility. Independently clocked scalar ODE blocks do not form a joint nonlinear RK4 state vector.
+All four solver families advance over the actual elapsed time between rising edges, starting at virtual time zero. Inputs are sampled initially and at the preceding settled rising edge, then held over the next integration interval. This causal convention replaces the previous completing-edge input convention. A host `set` at a sample boundary refreshes the held drive; changes between samples are acquired at the next sample. Outputs update only at rising edges. This is a sampled-data model, not continuous interpolation or adaptive event localization. Independently clocked scalar ODE blocks do not form a joint nonlinear RK4 state vector.
+
+Set optional `max_step="10us"` on a solver to reject configurations whose first or subsequent intervals exceed that bound. It does not automatically subdivide steps or guarantee stability. `jem check` reports solver method, precision, expected order, clock, maximum step and sampling policy. Nonfinite results (including invalid RK4 intermediate stages) stop execution even when no probe is attached. Binary64 errors depend on model conditioning, timestep, and host floating-point behavior. Explicit timestep refinement and reference comparisons remain necessary.
+
+### Clock configuration
+
+Either `period="1000/3ns"` or `frequency="3MHz"` describes the same exact rational period. Decimal periods are accepted too. Each exact ideal clock-edge time is floored to a picosecond; fractional remainders are carried so error stays below 1 ps rather than accumulating. The nominal duty cycle is 50%. The default first rising edge is one period after time zero; optional `first_edge` is an integer-picosecond time. `check` reports exact rational periods and startup phase.
+
+## Execution performance
+
+```python
+with Project.load("examples/digital").build() as s:
+    s.run("1ms", trace=False, max_events=200000)
+    print(s.last_run)
+    sparse = s.run("1us", ["count"], sample_period="100ns")
+```
+
+- `auto` (default) batches eligible graphs in C; `native` requires that path; `reference` uses Python event coordination and recomputes all combinational nodes. A Python callback, processor MMIO task or pending host bus event requires the reference path. Both paths share the same native arithmetic and solver implementations; comparing them checks scheduling and optimization equivalence, not independent mathematical correctness.
+- With no `sample_period`, traces contain the initial state and each event (including the final endpoint). Uniform sampling observes initial state, the requested grid and final endpoint, while processing intervening edges. `trace=False` omits trace allocation. A C batch collects raw trace values before converting them to Python rows. Source imports remain separate files; only the bundled kernel and generated stateless expression code are cached in-process.
+- `max_events` bounds advancement operations (including final or observation boundaries); `max_samples` and a 2-million-cell trace cap bound trace allocation. Limits fail explicitly rather than silently dropping observations. `last_run` reports engine selection, fallback reason, virtual time, elapsed wall time, event/edge/sample counts and termination. CLI exposes the same controls. Edge count is reported for explicit clock stepping.
+- The current scheduler scans compact timed-source and clocked-node arrays and uses dependency-dirty combinational settling. It is not a priority queue or a compiled multirate reduction.
+
+## Numerical verification
+
+```sh
+python3 -m jem accuracy
+python3 -m jem verify examples/extended examples/extended/experiments/reference.json
+python3 -m jem benchmark --cycles 50000 --repeats 3
+```
+
+Reference files are plain JSON; take expected values from an analytic solution, a measured reference, or an independently trusted model. Example (digital project):
+
+```json
+{
+  "schema": 1,
+  "tolerance": {"atol": 1e-9, "rtol": 1e-9},
+  "samples": [
+    {"time_ps": 0, "values": {"count": 0}},
+    {"time": "40ns", "values": {"count": 4, "capture": 0}}
+  ]
+}
+```
+
+Each timestamp is an absolute, nondecreasing virtual time from reset. Digital values and bit taps compare exactly; wide values may be literal strings. Reals pass if absolute error ≤ atol + rtol × abs(expected). Supply a value object such as `{"value": 0.5, "atol": 1e-6, "rtol": 0}` to override tolerances per comparison. Reference values and tolerances use the signal's own units. Relative errors omit zero reference values. The result reports max/RMS/relative error, pass/fail counts, up to 32 detailed failures (with omitted count), timestamps, active engines, clock/solver configurations, initial values, and project/reference/direct-source SHA-256 identities. These hashes do not yet constitute a full replay manifest, e.g. transitive C headers or external Python dependencies are not recorded. A failed comparison exits 1 and an invalid/runtime failure exits 2.
+
+The built-in suite uses an analytic scalar relaxation at four step sizes, a coupled harmonic oscillator over 10 seconds, and independent unit tests of mixed clocks, integer DSP and conversion boundaries. The benchmark separately times native/reference counters without traces, with one event probe and with sparse sampling, plus one actual Python callback; it checks counter outputs and runs the analytic suite. It reports host, runtime, build and run timing, cycles/events per second and process peak RSS where supported (whole benchmark high-water mark, not isolated model memory).
 
 ## Observation
 
