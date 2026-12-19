@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "dynamics",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "unconstrained",
+      "resources": {
+        "logic": null,
+        "registers": null,
+        "dsp": null
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "sample",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "1ms"
+      },
+      "x": 80,
+      "y": 70
+    },
+    {
+      "id": "drive",
+      "kind": "real_constant",
+      "device": null,
+      "params": {
+        "value": 1
+      },
+      "x": 290,
+      "y": 70
+    },
+    {
+      "id": "decay",
+      "kind": "real_constant",
+      "device": null,
+      "params": {
+        "value": 1
+      },
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "state",
+      "kind": "python_state",
+      "device": null,
+      "params": {
+        "source": "state.py",
+        "param": 0.001,
+        "initial": 0
+      },
+      "x": 710,
+      "y": 70
+    }
+  ],
+  "connections": [
+    {
+      "from": "drive.out",
+      "to": "state.a"
+    },
+    {
+      "from": "decay.out",
+      "to": "state.b"
+    },
+    {
+      "from": "sample.out",
+      "to": "state.clk"
+    }
+  ]
+}

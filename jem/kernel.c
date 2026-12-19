@@ -1,0 +1,117 @@
+/* Standalone deterministic event kernel. All digital values are unsigned. */
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <limits.h>
+enum { CONST, CLOCK, COUNTER, REG, ADD, XOR, AND, OR, NOT, MUL, CALLBACK,
+       CLOCKED_CALLBACK, REAL_CONST, REAL_ADD, REAL_GAIN, INTEGRATOR, ADC, DAC, REAL_CALLBACK, REAL_CLOCKED_CALLBACK };
+typedef uint64_t (*Callback)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+typedef double (*RealCallback)(double,double,uint64_t,double,double);
+typedef struct {
+    int kind, a, b, clk;
+    uint64_t mask, init, param, period, first;
+    Callback fn;
+    RealCallback real_fn;
+} Node;
+typedef struct {
+    size_t n;
+    Node *nodes;
+    uint64_t *v, *staged, *next;
+    unsigned char *rise;
+    uint64_t time;
+    size_t *order;
+    size_t count;
+} Sim;
+static double real(uint64_t u) { double d; memcpy(&d,&u,8); return d; }
+static uint64_t bits(double d) { uint64_t u; memcpy(&u,&d,8); return u; }
+static uint64_t value(Sim *s,int i) { return i<0 ? 0 : s->v[i]; }
+static uint64_t compute(Sim *s,size_t i) {
+    Node *n=&s->nodes[i];
+    uint64_t a=value(s,n->a), b=value(s,n->b), p=n->param, old=s->v[i];
+    switch(n->kind) {
+        case ADD: return a+b;
+        case XOR: return a^b;
+        case AND: return a&b;
+        case OR: return a|b;
+        case NOT: return ~a;
+        case MUL: return a*b;
+        case CALLBACK: case CLOCKED_CALLBACK: return n->fn(a,b,s->time,old,p);
+        case REAL_CALLBACK: case REAL_CLOCKED_CALLBACK: return bits(n->real_fn(real(a),real(b),s->time,real(old),real(p)));
+        case COUNTER: return old+p;
+        case REG: return a;
+        case REAL_ADD: return bits(real(a)+real(b));
+        case REAL_GAIN: return bits(real(a)*real(p));
+        case INTEGRATOR: return bits(real(old)+real(a)*(double)s->nodes[n->clk].period*1e-12);
+        case DAC: return bits((double)a*real(p));
+        case ADC: {
+            double d=real(a)/real(p);
+            if (!(d>0)) return 0;
+            if (d>=(double)n->mask) return n->mask;
+            return (uint64_t)floor(d+0.5);
+        }
+        default: return old;
+    }
+}
+static void settle(Sim *s) {
+    for(size_t k=0;k<s->count;k++) {
+        size_t i=s->order[k];
+        s->v[i]=compute(s,i)&s->nodes[i].mask;
+    }
+}
+void jem_free(Sim *s) {
+    if (!s) return;
+    free(s->nodes); free(s->v); free(s->staged); free(s->next);
+    free(s->rise); free(s->order); free(s);
+}
+Sim *jem_create(const Node *nodes,size_t n,const size_t *order,size_t count) {
+    Sim *s=calloc(1,sizeof *s);
+    if (!s) return NULL;
+    s->n=n; s->count=count;
+    size_t cap=n?n:1;
+    s->nodes=malloc(cap*sizeof(Node)); s->v=calloc(cap,sizeof(uint64_t));
+    s->staged=calloc(cap,sizeof(uint64_t)); s->next=malloc(cap*sizeof(uint64_t));
+    s->rise=calloc(cap,1); s->order=malloc((count?count:1)*sizeof(size_t));
+    if (!s->nodes||!s->v||!s->staged||!s->next||!s->rise||!s->order) { jem_free(s); return NULL; }
+    memcpy(s->nodes,nodes,n*sizeof(Node)); memcpy(s->order,order,count*sizeof(size_t));
+    for(size_t i=0;i<n;i++) {
+        s->v[i]=nodes[i].init&nodes[i].mask;
+        s->next[i]=nodes[i].kind==CLOCK?nodes[i].first:UINT64_MAX;
+    }
+    settle(s); return s;
+}
+uint64_t jem_time(Sim *s) { return s->time; }
+uint64_t jem_value(Sim *s,size_t i) { return s->v[i]; }
+uint64_t jem_next(Sim *s) {
+    uint64_t t=UINT64_MAX;
+    for(size_t i=0;i<s->n;i++) if(s->next[i]<t) t=s->next[i];
+    return t;
+}
+/* Sample all rising-edge blocks against old register values; commit together. */
+int jem_step(Sim *s,uint64_t limit) {
+    if(limit<s->time) return -1;
+    uint64_t t=jem_next(s);
+    if(t==UINT64_MAX||t>limit) { s->time=limit; settle(s); return 0; }
+    s->time=t;
+    memset(s->rise,0,s->n);
+    for(size_t i=0;i<s->n;i++) if(s->next[i]==t) {
+        Node *n=&s->nodes[i]; s->v[i]^=1; s->rise[i]=(unsigned char)s->v[i];
+        uint64_t d=s->rise[i]?n->period/2:n->period-n->period/2;
+        s->next[i]=UINT64_MAX-t<=d?UINT64_MAX:t+d;
+    }
+    settle(s);
+    memcpy(s->staged,s->v,s->n*sizeof(uint64_t));
+    for(size_t i=0;i<s->n;i++) {
+        Node *n=&s->nodes[i];
+        if(n->clk>=0 && s->rise[n->clk])
+            s->staged[i]=compute(s,i)&n->mask;
+    }
+    memcpy(s->v,s->staged,s->n*sizeof(uint64_t));
+    settle(s); return 1;
+}
+int jem_set(Sim *s,size_t i,uint64_t v) {
+    int k=s->nodes[i].kind;
+    if(k!=CONST && k!=REAL_CONST) return -1;
+    s->v[i]=v&s->nodes[i].mask; settle(s); return 0;
+}

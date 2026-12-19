@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.jem-build/
+build/
+runs/
+*.so
+*.dylib
+*.dll

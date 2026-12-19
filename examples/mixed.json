@@ -1,0 +1,140 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "mixed",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "small",
+      "resources": {
+        "logic": 25000,
+        "registers": 25000,
+        "dsp": 64
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "fabric_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "10ns"
+      },
+      "x": 35,
+      "y": 30
+    },
+    {
+      "id": "cpu_clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "24ns"
+      },
+      "x": 35,
+      "y": 220
+    },
+    {
+      "id": "count",
+      "kind": "counter",
+      "device": "fpga0",
+      "params": {},
+      "x": 255,
+      "y": 30
+    },
+    {
+      "id": "mask",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "value": 3
+      },
+      "x": 255,
+      "y": 220
+    },
+    {
+      "id": "logic",
+      "kind": "verilog",
+      "device": "fpga0",
+      "params": {
+        "source": "transform.v"
+      },
+      "x": 475,
+      "y": 30
+    },
+    {
+      "id": "external",
+      "kind": "python",
+      "device": null,
+      "params": {
+        "source": "environment.py"
+      },
+      "x": 695,
+      "y": 30
+    },
+    {
+      "id": "cpu",
+      "kind": "processor",
+      "device": null,
+      "params": {
+        "source": "supervisor.c",
+        "param": 2,
+        "allow_async": true
+      },
+      "x": 475,
+      "y": 220
+    },
+    {
+      "id": "config",
+      "kind": "register",
+      "device": "fpga0",
+      "params": {
+        "allow_async": true
+      },
+      "x": 695,
+      "y": 220
+    }
+  ],
+  "connections": [
+    {
+      "from": "fabric_clk.out",
+      "to": "count.clk"
+    },
+    {
+      "from": "count.out",
+      "to": "logic.a"
+    },
+    {
+      "from": "mask.out",
+      "to": "logic.b"
+    },
+    {
+      "from": "logic.out",
+      "to": "external.a"
+    },
+    {
+      "from": "mask.out",
+      "to": "external.b"
+    },
+    {
+      "from": "mask.out",
+      "to": "cpu.a"
+    },
+    {
+      "from": "external.out",
+      "to": "cpu.b"
+    },
+    {
+      "from": "cpu_clk.out",
+      "to": "cpu.clk"
+    },
+    {
+      "from": "cpu.out",
+      "to": "config.a"
+    },
+    {
+      "from": "fabric_clk.out",
+      "to": "config.clk"
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "physical",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "unconstrained",
+      "resources": {
+        "logic": null,
+        "registers": null,
+        "dsp": null
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "sample",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "1ms"
+      },
+      "x": 80,
+      "y": 70
+    },
+    {
+      "id": "drive",
+      "kind": "real_constant",
+      "device": null,
+      "params": {
+        "value": 1000
+      },
+      "x": 290,
+      "y": 70
+    },
+    {
+      "id": "state",
+      "kind": "integrator",
+      "device": null,
+      "params": {
+        "initial": 0
+      },
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "scaled",
+      "kind": "gain",
+      "device": null,
+      "params": {
+        "scale": 2
+      },
+      "x": 710,
+      "y": 70
+    },
+    {
+      "id": "digitized",
+      "kind": "adc",
+      "device": null,
+      "params": {
+        "width": 8,
+        "scale": 1
+      },
+      "x": 80,
+      "y": 230
+    }
+  ],
+  "connections": [
+    {
+      "from": "drive.out",
+      "to": "state.a"
+    },
+    {
+      "from": "sample.out",
+      "to": "state.clk"
+    },
+    {
+      "from": "state.out",
+      "to": "scaled.a"
+    },
+    {
+      "from": "scaled.out",
+      "to": "digitized.a"
+    }
+  ]
+}

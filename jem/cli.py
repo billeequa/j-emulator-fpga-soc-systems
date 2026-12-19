@@ -1,0 +1,77 @@
+"""CLI and dependency-free JSON output."""
+import argparse
+import json
+from pathlib import Path
+import sys
+from .project import Project, ValidationError, CATALOG, PROFILES
+from .sim import export_csv
+
+def demo(path,profile="unconstrained"):
+    p=Project.new(path,profile)
+    p.add("clock","clk",period="10ns")
+    p.add("counter","count",width=8)
+    p.add("constant","mask",width=8,value=3)
+    p.add("xor","transform",width=8)
+    p.add("register","capture",width=8)
+    p.connect("clk.out","count.clk").connect("count.out","transform.a")
+    p.connect("mask.out","transform.b").connect("transform.out","capture.a").connect("clk.out","capture.clk")
+    return p
+
+def readval(s):
+    try: return json.loads(s)
+    except json.JSONDecodeError: return s
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(prog="python -m jem",description="Standalone virtual hardware lab v0.1")
+    sub=parser.add_subparsers(dest="command",required=True)
+    p=sub.add_parser("new"); p.add_argument("path"); p.add_argument("--profile",choices=PROFILES,default="unconstrained"); p.add_argument("--demo",action="store_true")
+    p=sub.add_parser("add"); p.add_argument("path"); p.add_argument("kind",choices=CATALOG); p.add_argument("id"); p.add_argument("--param",action="append",default=[],metavar="KEY=VALUE")
+    p=sub.add_parser("edit"); p.add_argument("path"); p.add_argument("id"); p.add_argument("--param",action="append",required=True)
+    p=sub.add_parser("remove"); p.add_argument("path"); p.add_argument("id")
+    p=sub.add_parser("disconnect"); p.add_argument("path"); p.add_argument("destination")
+    p=sub.add_parser("connect"); p.add_argument("path"); p.add_argument("source"); p.add_argument("destination")
+    p=sub.add_parser("device"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile",choices=PROFILES)
+    p=sub.add_parser("retarget"); p.add_argument("path"); p.add_argument("id"); p.add_argument("profile",choices=PROFILES)
+    p=sub.add_parser("check",aliases=["resources"]); p.add_argument("path"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
+    p=sub.add_parser("run"); p.add_argument("path"); p.add_argument("--duration",default="100ns"); p.add_argument("--clock"); p.add_argument("--edges",type=int,default=1); p.add_argument("--probe",action="append"); p.add_argument("--csv"); p.add_argument("--trust",action="store_true"); p.add_argument("--policy",choices=["strict","advisory","unconstrained"])
+    p=sub.add_parser("serve"); p.add_argument("path"); p.add_argument("--port",type=int,default=8765)
+    sub.add_parser("catalog")
+    a=parser.parse_args(argv)
+    try:
+        if a.command=="catalog":
+            result={"blocks":{k:{"ports":v[1],"workspace":v[2]} for k,v in CATALOG.items()},"profiles":PROFILES}
+        elif a.command=="new":
+            if Path(a.path).exists(): raise ValidationError("Project already exists")
+            p=demo(a.path,a.profile) if a.demo else Project.new(a.path,a.profile)
+            p.save(); result=p.data
+        elif a.command=="serve":
+            from .webserver import serve
+            serve(a.path,a.port); return 0
+        else:
+            p=Project.load(a.path)
+            if a.command in ("add","edit"):
+                params={}
+                for item in a.param:
+                    k,sep,v=item.partition("=")
+                    if not sep: raise ValidationError("Use --param KEY=VALUE")
+                    params[k]=readval(v)
+                if a.command=="add": p.add(a.kind,a.id,**params)
+                else: p.edit(a.id,**params)
+                p.save(); result=p.data
+            elif a.command=="remove": p.remove(a.id).save(); result=p.data
+            elif a.command=="disconnect": p.disconnect(a.destination).save(); result=p.data
+            elif a.command=="connect": p.connect(a.source,a.destination).save(); result=p.data
+            elif a.command=="device": p.add_device(a.id,a.profile).save(); result=p.data
+            elif a.command=="retarget": p.retarget(a.id,a.profile).save(); result=p.data
+            elif a.command in ("check","resources"): result=p.check(a.policy)
+            elif a.command=="run":
+                with p.build(a.policy,trust=a.trust) as s:
+                    if a.clock:
+                        result=s.step(a.clock,a.edges)
+                    else:
+                        trace=s.run(a.duration,a.probe)
+                        if a.csv: export_csv(a.csv,trace)
+                        result={"final":s.state(),"samples":len(trace),"trace":trace if not a.csv else None}
+        print(json.dumps({"ok":True,"result":result},allow_nan=False)); return 0
+    except (ValidationError,ValueError,OSError,KeyError,TypeError) as e:
+        print(json.dumps({"ok":False,"error":str(e)})); return 2

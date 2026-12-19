@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "name": "digital",
+  "policy": "advisory",
+  "devices": {
+    "fpga0": {
+      "profile": "small",
+      "resources": {
+        "logic": 25000,
+        "registers": 25000,
+        "dsp": 64
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "clk",
+      "kind": "clock",
+      "device": null,
+      "params": {
+        "period": "10ns"
+      },
+      "x": 80,
+      "y": 70
+    },
+    {
+      "id": "count",
+      "kind": "counter",
+      "device": "fpga0",
+      "params": {
+        "width": 8
+      },
+      "x": 290,
+      "y": 70
+    },
+    {
+      "id": "mask",
+      "kind": "constant",
+      "device": "fpga0",
+      "params": {
+        "width": 8,
+        "value": 3
+      },
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "transform",
+      "kind": "xor",
+      "device": "fpga0",
+      "params": {
+        "width": 8
+      },
+      "x": 710,
+      "y": 70
+    },
+    {
+      "id": "capture",
+      "kind": "register",
+      "device": "fpga0",
+      "params": {
+        "width": 8
+      },
+      "x": 80,
+      "y": 230
+    }
+  ],
+  "connections": [
+    {
+      "from": "clk.out",
+      "to": "count.clk"
+    },
+    {
+      "from": "count.out",
+      "to": "transform.a"
+    },
+    {
+      "from": "mask.out",
+      "to": "transform.b"
+    },
+    {
+      "from": "transform.out",
+      "to": "capture.a"
+    },
+    {
+      "from": "clk.out",
+      "to": "capture.clk"
+    }
+  ]
+}
